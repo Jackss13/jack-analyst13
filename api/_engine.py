@@ -20,6 +20,13 @@ import xml.etree.ElementTree as ET
 CACHE_TTL_SECONDS = 25
 STANDINGS_TTL_SECONDS = 900  # Klasemen diperbarui tiap 15 menit
 SUMMARY_TTL_SECONDS = 90     # Summary H2H/cedera/statistik/odds tiap 90 detik
+MAX_FINISHED_HOURS = 24      # Pertandingan selesai otomatis dihapus setelah maksimal 24 jam
+SPORT_DURATION_HOURS = {
+    "football": 2.0,
+    "basketball": 2.5,
+    "hockey": 2.5,
+    "tennis": 3.0,
+}
 
 LEAGUE_FEEDS = [
     {"sport": "football", "league": "Premier League", "country": "Inggris", "path": "soccer/eng.1", "hasDraw": True},
@@ -594,6 +601,18 @@ def get_live_payload(force: bool = False) -> dict:
     seen_ids: set[str] = set()
     bundled_events = []
     feeds_ok = 0
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    max_finished_sec = MAX_FINISHED_HOURS * 3600
+
+    def _parse_iso_utc(date_str: str) -> dt.datetime | None:
+        if not date_str:
+            return None
+        try:
+            parsed = dt.datetime.fromisoformat(str(date_str).replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            return None
+
     for item in results:
         if item["ok"]:
             feeds_ok += 1
@@ -601,6 +620,7 @@ def get_live_payload(force: bool = False) -> dict:
         league_std = standings_map.get(meta["path"], {})
         std_teams = league_std.get("teams", {}) if isinstance(league_std, dict) else {}
         league_avg = league_std.get("leagueAvg") if isinstance(league_std, dict) else None
+        dur_hours = SPORT_DURATION_HOURS.get(meta.get("sport", "football"), 2.0)
 
         for ev in item["events"]:
             ev_id = str(ev.get("id", ""))
@@ -611,6 +631,16 @@ def get_live_payload(force: bool = False) -> dict:
 
             team_stats = {}
             comp = (ev.get("competitions") or [{}])[0]
+            ev_state = ((comp.get("status") or ev.get("status") or {}).get("type") or {}).get("state")
+            est_finish_iso = None
+            if ev_state == "post":
+                kickoff_dt = _parse_iso_utc(ev.get("date") or comp.get("date") or "")
+                if kickoff_dt is not None:
+                    est_finish_dt = min(now_utc, kickoff_dt + dt.timedelta(hours=dur_hours))
+                    if (now_utc - est_finish_dt).total_seconds() >= max_finished_sec:
+                        continue
+                    est_finish_iso = est_finish_dt.isoformat()
+
             for c in comp.get("competitors") or []:
                 side = c.get("homeAway")
                 tid = str(c.get("team", {}).get("id", ""))
@@ -622,6 +652,7 @@ def get_live_payload(force: bool = False) -> dict:
                 "event": ev,
                 "teamStats": team_stats,
                 "leagueAvg": league_avg,
+                "finishedAtEstimate": est_finish_iso,
             })
 
     payload = {

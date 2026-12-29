@@ -13,6 +13,15 @@
     dataSource: 'jack_data_source_v1',
     weakness: 'jack_weakness_overrides_v1',
     oddsSnap: 'jack_odds_snapshot_v1',
+    finishedAt: 'jack_finished_at_v1',
+  };
+
+  const MAX_FINISHED_MS = 24 * 3600 * 1000; // Maksimal 24 jam di dalam daftar Selesai
+  const SPORT_DURATION_MS = {
+    football: 2 * 3600 * 1000,
+    basketball: 2.5 * 3600 * 1000,
+    hockey: 2.5 * 3600 * 1000,
+    tennis: 3 * 3600 * 1000,
   };
 
   const SPORT_EMOJI = {
@@ -48,6 +57,7 @@
     slip: loadJSON(STORAGE_KEYS.slip, []),
     weaknessOverrides: loadJSONObj(STORAGE_KEYS.weakness, {}),
     oddsSnapshot: loadJSONObj(STORAGE_KEYS.oddsSnap, {}),
+    finishedAtMap: loadJSONObj(STORAGE_KEYS.finishedAt, {}),
     oddsMoves: {},
     dataSource: 'live',
     liveMatches: [],
@@ -401,7 +411,7 @@
       }
       container.innerHTML = `
         <div class="empty-state">
-          <p>Tidak ada pertandingan yang cocok dengan filter saat ini.</p>
+          <p>${state.timeFilter === 'finished' ? 'Tidak ada pertandingan selesai dalam 24 jam terakhir. Laga selesai otomatis terhapus setelah 24 jam.' : 'Tidak ada pertandingan yang cocok dengan filter saat ini.'}</p>
           <button class="btn btn-outline btn-sm mt-12" id="btnResetFilters">Reset Filter</button>
         </div>
       `;
@@ -455,6 +465,7 @@
                 ? `<span class="weakness-badge" title="Prediksi sudah disesuaikan otomatis faktor cedera / skorsing / rotasi / kelelahan">${m.weaknessMeta.source === 'auto' ? '⚡ AUTO ' : '⚠ '}${m.weaknessMeta.home.penaltyPct > 0 ? `${esc(m.home.code)} -${m.weaknessMeta.home.penaltyPct}%` : ''}${m.weaknessMeta.home.penaltyPct > 0 && m.weaknessMeta.away.penaltyPct > 0 ? ' · ' : ''}${m.weaknessMeta.away.penaltyPct > 0 ? `${esc(m.away.code)} -${m.weaknessMeta.away.penaltyPct}%` : ''}</span>`
                 : ''}
               ${m.score ? `<span class="live-score-pill">Skor ${esc(m.score)}</span>` : ''}
+              ${m.status === 'FINISHED' ? formatExpireBadge(m) : ''}
             </div>
             <div class="flex-row gap-6">
               <span class="risk-badge ${esc(m.pick.risk)}">${esc(m.pick.risk)}</span>
@@ -2430,10 +2441,84 @@
     }
   }
 
+  function isFinishedMatch(m) {
+    return Boolean(m && (m.status === 'FINISHED' || m.dayGroup === 'finished'));
+  }
+
+  function resolveFinishedAt(m, prevActiveIds = null, nowMs = Date.now()) {
+    if (!isFinishedMatch(m)) return null;
+    const saved = Number(state.finishedAtMap[m.id]);
+    if (Number.isFinite(saved) && saved > 0) return saved;
+    if (prevActiveIds && prevActiveIds.has(m.id)) return nowMs;
+    if (Number.isFinite(m.finishedAt) && m.finishedAt > 0) return Math.min(nowMs, m.finishedAt);
+    if (Number.isFinite(m.sortTs) && m.sortTs > 0) {
+      const dur = SPORT_DURATION_MS[m.sport] || 2 * 3600 * 1000;
+      return Math.min(nowMs, m.sortTs + dur);
+    }
+    return nowMs;
+  }
+
+  function formatExpireBadge(m) {
+    const finTs = resolveFinishedAt(m);
+    if (!finTs) return '';
+    const remMs = Math.max(0, MAX_FINISHED_MS - (Date.now() - finTs));
+    const totalMin = Math.floor(remMs / 60000);
+    const hrs = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    const label = totalMin <= 0 ? 'Segera dihapus' : (hrs > 0 ? `Hapus ${hrs}j ${mins}m` : `Hapus ${mins}m`);
+    return `<span class="auto-expire-pill" title="Pertandingan selesai otomatis terhapus maksimal 24 jam setelah selesai">⏳ ${label}</span>`;
+  }
+
+  function pruneExpiredFinished(prevActiveIds = null, nowMs = Date.now()) {
+    let mapChanged = false;
+    let customChanged = false;
+    let removedCount = 0;
+
+    const filterList = (list, isCustom = false) => list.filter((m) => {
+      if (!isFinishedMatch(m)) return true;
+      const finTs = resolveFinishedAt(m, prevActiveIds, nowMs);
+      if (state.finishedAtMap[m.id] !== finTs) {
+        state.finishedAtMap[m.id] = finTs;
+        mapChanged = true;
+      }
+      m.finishedAt = finTs;
+      if (nowMs - finTs >= MAX_FINISHED_MS) {
+        removedCount++;
+        if (isCustom) customChanged = true;
+        delete state.finishedAtMap[m.id];
+        delete state.oddsSnapshot[m.id];
+        mapChanged = true;
+        return false;
+      }
+      return true;
+    });
+
+    state.customMatches = filterList(state.customMatches, true);
+    state.liveMatches = filterList(state.liveMatches, false);
+    state.matches = [...state.customMatches, ...state.liveMatches];
+
+    // Bersihkan timestamp finishedAt lama yang sudah > 24 jam
+    Object.keys(state.finishedAtMap).forEach((id) => {
+      const ts = Number(state.finishedAtMap[id]);
+      if (!Number.isFinite(ts) || nowMs - ts >= MAX_FINISHED_MS) {
+        delete state.finishedAtMap[id];
+        mapChanged = true;
+      }
+    });
+
+    if (mapChanged) saveJSON(STORAGE_KEYS.finishedAt, state.finishedAtMap);
+    if (customChanged) saveJSON(STORAGE_KEYS.customMatches, state.customMatches);
+    if (removedCount > 0) saveJSON(STORAGE_KEYS.oddsSnap, state.oddsSnapshot);
+    return removedCount;
+  }
+
   function startLiveAutoRefresh() {
     stopLiveAutoRefresh();
     // Auto-refresh setiap 30 detik agar skor & odds bergerak real-time saat tab dibuka
+    // Sekaligus bersihkan otomatis pertandingan selesai yang sudah lewat 24 jam
     state.liveTimer = setInterval(() => {
+      const removed = pruneExpiredFinished();
+      if (removed > 0) renderAll();
       if (document.visibilityState === 'visible') {
         loadLiveMatches(false, true);
       }
@@ -2474,8 +2559,10 @@
     }
 
     try {
+      const prevActiveIds = new Set(state.liveMatches.filter((m) => !isFinishedMatch(m)).map((m) => m.id));
       const res = await window.JackLive.fetchRealTimeMatches(force);
       state.liveMatches = res.matches || [];
+      pruneExpiredFinished(prevActiveIds);
       trackOddsMovements(state.liveMatches);
       state.liveUpdatedWib = res.updatedWib;
       state.liveOrigin = res.source;
@@ -2500,6 +2587,7 @@
       // Auto-scan intelijen media + cedera/skorsing/rotasi untuk 6 laga teratas secara senyap
       autoScanTopMatchesIntelligence();
     } catch (err) {
+      pruneExpiredFinished();
       state.matches = [...state.customMatches];
       const hint = location.protocol === 'file:'
         ? 'Jalankan lewat <strong>Jalankan Jack Analyst.bat</strong> agar live feed aktif tanpa blokir CORS.'
@@ -2628,6 +2716,7 @@
   }
 
   // Init (murni Real-Time + Input Kustom, tanpa data demo)
+  pruneExpiredFinished();
   bindEvents();
   renderAll();
   loadLiveMatches(false);

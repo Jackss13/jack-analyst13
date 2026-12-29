@@ -93,7 +93,21 @@ const JackLive = (() => {
     return fallback;
   }
 
-  function parseEvent(meta, ev, teamStats = null, leagueAvg = null) {
+  const MAX_FINISHED_MS = 24 * 3600 * 1000;
+  const SPORT_DURATION_MS = {
+    football: 2 * 3600 * 1000,
+    basketball: 2.5 * 3600 * 1000,
+    hockey: 2.5 * 3600 * 1000,
+    tennis: 3 * 3600 * 1000,
+  };
+
+  function estimateFinishTs(sortTs, sport, nowMs = Date.now()) {
+    if (!sortTs || !Number.isFinite(sortTs)) return nowMs;
+    const dur = SPORT_DURATION_MS[sport] || 2 * 3600 * 1000;
+    return Math.min(nowMs, sortTs + dur);
+  }
+
+  function parseEvent(meta, ev, teamStats = null, leagueAvg = null, finishedAtHint = null) {
     const comp = ev?.competitions?.[0];
     if (!comp || !Array.isArray(comp.competitors) || comp.competitors.length < 2) return null;
 
@@ -105,9 +119,15 @@ const JackLive = (() => {
     const statusType = statusObj.type || {};
     const stateStr = statusType.state || 'pre'; // 'pre' | 'in' | 'post'
 
-    // Skip pertandingan yang sudah selesai lama (>18 jam lalu) agar fokus ke LIVE & AKAN BERTANDING
+    // Hapus otomatis pertandingan yang sudah selesai maksimal 24 jam lalu
     const wib = formatWibParts(ev.date || comp.date);
-    if (stateStr === 'post' && Date.now() - wib.sortTs > 18 * 3600 * 1000) return null;
+    const nowMs = Date.now();
+    let finishedAt = null;
+    if (stateStr === 'post') {
+      const hintTs = finishedAtHint ? Date.parse(finishedAtHint) : NaN;
+      finishedAt = Number.isFinite(hintTs) ? Math.min(nowMs, hintTs) : estimateFinishTs(wib.sortTs, meta.sport, nowMs);
+      if (nowMs - finishedAt >= MAX_FINISHED_MS) return null;
+    }
 
     let status = 'TODAY';
     let dayGroup = wib.dayGroup;
@@ -351,6 +371,7 @@ const JackLive = (() => {
       timeLabel,
       dayGroup,
       sortTs: wib.sortTs,
+      finishedAt,
       score,
       isLiveFeed: true,
       hasMarketOdds,
@@ -454,7 +475,7 @@ const JackLive = (() => {
     const data = await resp.json();
     const matches = [];
     (data.items || []).forEach((item) => {
-      const parsed = parseEvent(item.meta, item.event, item.teamStats || null, item.leagueAvg || null);
+      const parsed = parseEvent(item.meta, item.event, item.teamStats || null, item.leagueAvg || null, item.finishedAtEstimate || null);
       if (parsed) matches.push(parsed);
     });
     return {
@@ -470,6 +491,7 @@ const JackLive = (() => {
   async function fetchDirectESPN() {
     const now = new Date();
     const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' });
+    const dPrev = fmt.format(new Date(now.getTime() - 86400000)).replace(/-/g, '');
     const d0 = fmt.format(now).replace(/-/g, '');
     const d1 = fmt.format(new Date(now.getTime() + 86400000)).replace(/-/g, '');
     const seen = new Set();
@@ -478,7 +500,7 @@ const JackLive = (() => {
 
     const reqs = [];
     DIRECT_FEEDS.forEach((meta) => {
-      [d0, d1].forEach((d) => {
+      [dPrev, d0, d1].forEach((d) => {
         reqs.push(
           fetch(`https://site.api.espn.com/apis/site/v2/sports/${meta.path}/scoreboard?dates=${d}`)
             .then((r) => (r.ok ? r.json() : null))
@@ -538,6 +560,7 @@ const JackLive = (() => {
   }
 
   return {
+    MAX_FINISHED_MS,
     fetchRealTimeMatches,
     fetchMatchSummary,
     americanToDecimal,
