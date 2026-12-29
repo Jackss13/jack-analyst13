@@ -115,7 +115,24 @@ const JackLive = (() => {
     return Math.min(nowMs, sortTs + dur);
   }
 
-  function parseEvent(meta, ev, teamStats = null, leagueAvg = null, finishedAtHint = null) {
+  function extractCardsFromDetails(comp, homeTeamId, awayTeamId) {
+    const out = {
+      home: { yellow: 0, red: 0, corners: null },
+      away: { yellow: 0, red: 0, corners: null },
+    };
+    const details = Array.isArray(comp?.details) ? comp.details : [];
+    details.forEach((det) => {
+      const tid = String(det?.team?.id || '');
+      const side = tid && tid === homeTeamId ? 'home' : (tid && tid === awayTeamId ? 'away' : '');
+      if (!side) return;
+      const typeTxt = String(det?.type?.text || '').toLowerCase();
+      if (det?.redCard || typeTxt.includes('red card')) out[side].red += 1;
+      else if (det?.yellowCard || typeTxt.includes('yellow card')) out[side].yellow += 1;
+    });
+    return out;
+  }
+
+  function parseEvent(meta, ev, teamStats = null, leagueAvg = null, finishedAtHint = null, liveStatsHint = null) {
     const comp = ev?.competitions?.[0];
     if (!comp || !Array.isArray(comp.competitors) || comp.competitors.length < 2) return null;
 
@@ -385,6 +402,24 @@ const JackLive = (() => {
       sortTs: wib.sortTs,
       finishedAt,
       score,
+      liveStats: status === 'LIVE'
+        ? (() => {
+            const fb = extractCardsFromDetails(comp, String(homeComp.team.id || ''), String(awayComp.team.id || ''));
+            const src = liveStatsHint || fb;
+            return {
+              home: {
+                yellow: Math.max(Number(src?.home?.yellow) || 0, fb.home.yellow),
+                red: Math.max(Number(src?.home?.red) || 0, fb.home.red),
+                corners: src?.home?.corners !== undefined && src?.home?.corners !== null ? Number(src.home.corners) : null,
+              },
+              away: {
+                yellow: Math.max(Number(src?.away?.yellow) || 0, fb.away.yellow),
+                red: Math.max(Number(src?.away?.red) || 0, fb.away.red),
+                corners: src?.away?.corners !== undefined && src?.away?.corners !== null ? Number(src.away.corners) : null,
+              },
+            };
+          })()
+        : null,
       isLiveFeed: true,
       hasMarketOdds,
       marketProvider: marketProvider || '',
@@ -487,7 +522,14 @@ const JackLive = (() => {
     const data = await resp.json();
     const matches = [];
     (data.items || []).forEach((item) => {
-      const parsed = parseEvent(item.meta, item.event, item.teamStats || null, item.leagueAvg || null, item.finishedAtEstimate || null);
+      const parsed = parseEvent(
+        item.meta,
+        item.event,
+        item.teamStats || null,
+        item.leagueAvg || null,
+        item.finishedAtEstimate || null,
+        item.liveStats || null
+      );
       if (parsed) matches.push(parsed);
     });
     return {

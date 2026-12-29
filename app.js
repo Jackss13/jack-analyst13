@@ -190,6 +190,28 @@
     return '#ffffff';
   }
 
+  function renderTeamLiveBadges(m, side) {
+    if (!m || m.status !== 'LIVE') return '';
+    const ls = m.liveStats?.[side] || {};
+    const yellow = Number(ls.yellow) || 0;
+    const red = Math.max(Number(ls.red) || 0, Number(m.weaknessMeta?.[side]?.redCards) || 0);
+    const hasCorners = m.sport === 'football' && ls.corners !== null && ls.corners !== undefined && Number.isFinite(Number(ls.corners));
+    const corners = hasCorners ? Number(ls.corners) : null;
+    if (yellow <= 0 && red <= 0 && corners === null) return '';
+
+    const parts = [];
+    if (yellow > 0) {
+      parts.push(`<span class="card-pill yellow" title="${yellow} Kartu Kuning"><i aria-hidden="true"></i>${yellow}</span>`);
+    }
+    if (red > 0) {
+      parts.push(`<span class="card-pill red" title="${red} Kartu Merah"><i aria-hidden="true"></i>${red}</span>`);
+    }
+    if (corners !== null) {
+      parts.push(`<span class="corner-pill" title="${corners} Tendangan Sudut (Corner Kick)"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 14V2.5M3.5 3h7l-1.8 2.6L10.5 8h-7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>${corners}</span>`);
+    }
+    return `<span class="live-team-badges">${parts.join('')}</span>`;
+  }
+
   function teamCrest(team) {
     const code = esc((team.code || team.name.slice(0, 3)).toUpperCase());
     if (team.logo && /^https?:\/\//i.test(team.logo)) {
@@ -550,6 +572,7 @@
                 <div class="team-info">
                   ${teamCrest(m.home)}
                   <span class="team-name">${m.home.rank ? `<span class="rank-pill">#${m.home.rank}</span> ` : ''}${esc(m.home.name)}</span>
+                  ${renderTeamLiveBadges(m, 'home')}
                 </div>
                 ${hRight}
               </div>
@@ -557,6 +580,7 @@
                 <div class="team-info">
                   ${teamCrest(m.away)}
                   <span class="team-name">${m.away.rank ? `<span class="rank-pill">#${m.away.rank}</span> ` : ''}${esc(m.away.name)}</span>
+                  ${renderTeamLiveBadges(m, 'away')}
                 </div>
                 ${aRight}
               </div>
@@ -1191,6 +1215,12 @@
               </div>
             </div>
           `);
+        }
+        if (sum.liveStats && m.status === 'LIVE') {
+          const prevSig = JSON.stringify(m.liveStats || null);
+          const nextSig = JSON.stringify(sum.liveStats);
+          m.liveStats = sum.liveStats;
+          if (prevSig !== nextSig) scheduleRenderMatches();
         }
         if (sum.boxStats && sum.boxStats.length) {
           parts.push(`
@@ -2742,12 +2772,21 @@
         .slice(0, 12);
 
       let updatedCount = 0;
+      let liveStatsChanged = false;
       for (let i = 0; i < candidates.length; i += 3) {
         const batch = candidates.slice(i, i + 3);
         await Promise.all(batch.map(async (m) => {
           const existing = state.weaknessOverrides[m.id];
           if (existing && existing.source === 'manual') return; // hormati editan manual user
           const sum = await window.JackLive.fetchMatchSummary(m);
+          if (sum?.liveStats && m.status === 'LIVE') {
+            const prevLs = JSON.stringify(m.liveStats || null);
+            const nextLs = JSON.stringify(sum.liveStats);
+            if (prevLs !== nextLs) {
+              m.liveStats = sum.liveStats;
+              liveStatsChanged = true;
+            }
+          }
           if (!sum?.weakness) return;
           const wh = sum.weakness.home || {};
           const wa = sum.weakness.away || {};
@@ -2787,6 +2826,8 @@
         renderAll();
         if (state.activeView === 'toppicks') renderTopPicks();
         toast(`Auto-scan media & cedera selesai: ${updatedCount} laga disesuaikan`);
+      } else if (liveStatsChanged) {
+        scheduleRenderMatches();
       }
     } catch {
       // silent background scan

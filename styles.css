@@ -1446,7 +1446,72 @@ a { color: inherit; text-decoration: none; }
   gap: 8px;
 }
 
-.team-info { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.team-info { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 auto; }
+.live-team-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+.card-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.card-pill i {
+  display: inline-block;
+  width: 7px;
+  height: 10px;
+  border-radius: 1.5px;
+  transform: rotate(-6deg);
+}
+.card-pill.yellow {
+  color: #fef08a;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+}
+.card-pill.yellow i {
+  background: linear-gradient(145deg, #fde047, #eab308);
+  box-shadow: 0 0 4px rgba(250, 204, 21, 0.45);
+}
+.card-pill.red {
+  color: #fecdd3;
+  background: rgba(244, 63, 94, 0.2);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+}
+.card-pill.red i {
+  background: linear-gradient(145deg, #fb7185, #e11d48);
+  box-shadow: 0 0 4px rgba(244, 63, 94, 0.5);
+}
+.corner-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #99f6e4;
+  background: rgba(45, 212, 191, 0.14);
+  border: 1px solid rgba(45, 212, 191, 0.34);
+  padding: 2px 5px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.corner-pill svg {
+  width: 10px;
+  height: 10px;
+  color: #2dd4bf;
+  flex-shrink: 0;
+}
 .team-crest {
   width: 26px;
   height: 26px;

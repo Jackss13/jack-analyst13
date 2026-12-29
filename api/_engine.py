@@ -20,6 +20,7 @@ import xml.etree.ElementTree as ET
 CACHE_TTL_SECONDS = 25
 STANDINGS_TTL_SECONDS = 900  # Klasemen diperbarui tiap 15 menit
 SUMMARY_TTL_SECONDS = 90     # Summary H2H/cedera/statistik/odds tiap 90 detik
+LIVE_STATS_TTL_SECONDS = 25  # Kartu kuning/merah & corner kick live tiap 25 detik
 FUTURE_TTL_SECONDS = 600     # Jadwal hari +2 s/d +7 diperbarui tiap 10 menit
 SCHEDULE_DAYS_AHEAD = 7      # Tarik jadwal pertandingan hingga 7 hari ke depan
 MAX_FINISHED_HOURS = 24      # Pertandingan selesai otomatis dihapus setelah maksimal 24 jam
@@ -58,6 +59,7 @@ _cache: dict[str, object] = {"ts": 0.0, "payload": None}
 _future_cache: dict[str, object] = {"ts": 0.0, "date_key": "", "items": []}
 _standings_cache: dict[str, object] = {"ts": 0.0, "data": {}}
 _summary_cache: dict[str, dict[str, object]] = {}
+_live_stats_cache: dict[str, dict[str, object]] = {}
 
 
 def fetch_json(url: str, timeout: float = 8.0) -> dict | None:
@@ -390,6 +392,91 @@ def _extract_rosters(raw: dict, home_team_id: str, away_team_id: str) -> dict:
     return out
 
 
+def _extract_cards_from_details(comp: dict, home_team_id: str, away_team_id: str) -> dict:
+    """Fallback cepat untuk kartu kuning/merah dari array `details` scoreboard ESPN."""
+    out = {
+        "home": {"yellow": 0, "red": 0, "corners": None},
+        "away": {"yellow": 0, "red": 0, "corners": None},
+    }
+    for det in comp.get("details") or []:
+        tid = str((det.get("team") or {}).get("id", ""))
+        side = "home" if (tid and tid == home_team_id) else ("away" if (tid and tid == away_team_id) else "")
+        if not side:
+            continue
+        type_txt = str((det.get("type") or {}).get("text") or "").lower()
+        if det.get("redCard") or "red card" in type_txt:
+            out[side]["red"] += 1
+        elif det.get("yellowCard") or "yellow card" in type_txt:
+            out[side]["yellow"] += 1
+    return out
+
+
+def _safe_int_stat(val) -> int | None:
+    if val is None:
+        return None
+    try:
+        return int(float(str(val).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_live_box_stats(raw: dict, home_team_id: str = "", away_team_id: str = "") -> dict | None:
+    """Mengambil kartu kuning, kartu merah, dan corner kick dari boxscore summary ESPN."""
+    box_teams = raw.get("boxscore", {}).get("teams", [])
+    if not isinstance(box_teams, list) or len(box_teams) < 2:
+        return None
+    home_box = next((t for t in box_teams if t.get("homeAway") == "home"), None)
+    away_box = next((t for t in box_teams if t.get("homeAway") == "away"), None)
+    if not home_box and home_team_id:
+        home_box = next((t for t in box_teams if str((t.get("team") or {}).get("id", "")) == home_team_id), None)
+    if not away_box and away_team_id:
+        away_box = next((t for t in box_teams if str((t.get("team") or {}).get("id", "")) == away_team_id), None)
+    if not home_box or not away_box:
+        home_box, away_box = box_teams[1], box_teams[0]
+
+    sh = {x.get("name"): x.get("displayValue") for x in home_box.get("statistics", []) if x.get("name")}
+    sa = {x.get("name"): x.get("displayValue") for x in away_box.get("statistics", []) if x.get("name")}
+
+    def _pack(smap: dict) -> dict:
+        return {
+            "yellow": _safe_int_stat(smap.get("yellowCards")) or 0,
+            "red": _safe_int_stat(smap.get("redCards")) or 0,
+            "corners": _safe_int_stat(smap.get("wonCorners")),
+        }
+
+    return {"home": _pack(sh), "away": _pack(sa)}
+
+
+def fetch_live_stats_for_event(path: str, event_id: str, comp: dict, home_team_id: str, away_team_id: str) -> dict:
+    """Mengambil kartu kuning/merah & corner kick real-time untuk laga yang sedang LIVE."""
+    fallback = _extract_cards_from_details(comp, home_team_id, away_team_id)
+    if path not in ALLOWED_PATHS or not event_id.isdigit():
+        return fallback
+
+    cache_key = f"{path}::{event_id}"
+    now = time.time()
+    with _cache_lock:
+        cached = _live_stats_cache.get(cache_key)
+        if cached and (now - float(cached.get("ts", 0.0))) < LIVE_STATS_TTL_SECONDS:
+            return cached["data"]  # type: ignore[return-value]
+
+    url = f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary?event={event_id}"
+    raw = fetch_json(url, timeout=5.0)
+    stats = _extract_live_box_stats(raw, home_team_id, away_team_id) if raw else None
+    if stats:
+        # Pastikan tidak menurunkan hitungan kartu bila details lebih update sesaat
+        for side in ("home", "away"):
+            stats[side]["yellow"] = max(int(stats[side]["yellow"] or 0), int(fallback[side]["yellow"] or 0))
+            stats[side]["red"] = max(int(stats[side]["red"] or 0), int(fallback[side]["red"] or 0))
+        result = stats
+    else:
+        result = fallback
+
+    with _cache_lock:
+        _live_stats_cache[cache_key] = {"ts": now, "data": result}
+    return result
+
+
 def fetch_event_summary(path: str, event_id: str) -> dict:
     if path not in ALLOWED_PATHS or not event_id.isdigit():
         return {"ok": False, "error": "Parameter tidak valid"}
@@ -551,6 +638,7 @@ def fetch_event_summary(path: str, event_id: str) -> dict:
 
     # Ekstrak statistik boxscore & kartu kuning/merah live
     box_stats = []
+    live_stats = _extract_live_box_stats(raw, home_team_id, away_team_id)
     box_teams = raw.get("boxscore", {}).get("teams", [])
     if isinstance(box_teams, list) and len(box_teams) == 2:
         # Pastikan mapping home/away benar dari atribut homeAway bila ada
@@ -608,12 +696,15 @@ def fetch_event_summary(path: str, event_id: str) -> dict:
         "market": market,
         "injuries": injuries,
         "boxStats": box_stats,
+        "liveStats": live_stats,
         "lineups": lineups,
         "media": media.get("items", []),
         "weakness": weakness,
     }
     with _cache_lock:
         _summary_cache[cache_key] = {"ts": now, "data": result}
+        if live_stats:
+            _live_stats_cache[cache_key] = {"ts": now, "data": live_stats}
     return result
 
 
@@ -697,9 +788,15 @@ def get_live_payload(force: bool = False) -> dict:
                 if kickoff_dt is not None and (kickoff_dt - now_utc).total_seconds() > max_ahead_sec:
                     continue
 
+            home_tid = ""
+            away_tid = ""
             for c in comp.get("competitors") or []:
                 side = c.get("homeAway")
                 tid = str(c.get("team", {}).get("id", ""))
+                if side == "home":
+                    home_tid = tid
+                elif side == "away":
+                    away_tid = tid
                 if side in ("home", "away") and tid in std_teams:
                     team_stats[side] = std_teams[tid]
 
@@ -709,7 +806,38 @@ def get_live_payload(force: bool = False) -> dict:
                 "teamStats": team_stats,
                 "leagueAvg": league_avg,
                 "finishedAtEstimate": est_finish_iso,
+                "_isLive": ev_state == "in",
+                "_homeTid": home_tid,
+                "_awayTid": away_tid,
+                "_comp": comp,
             })
+
+    # Ambil kartu kuning/merah & corner kick real-time khusus laga yang sedang LIVE (maks 12 laga paralel)
+    live_items = [it for it in bundled_events if it.get("_isLive")][:12]
+    if live_items:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            fut_map = {
+                pool.submit(
+                    fetch_live_stats_for_event,
+                    it["meta"]["path"],
+                    str(it["event"].get("id", "")),
+                    it["_comp"],
+                    it["_homeTid"],
+                    it["_awayTid"],
+                ): it
+                for it in live_items
+            }
+            for fut, it in fut_map.items():
+                try:
+                    it["liveStats"] = fut.result()
+                except Exception:
+                    it["liveStats"] = _extract_cards_from_details(it["_comp"], it["_homeTid"], it["_awayTid"])
+
+    for it in bundled_events:
+        it.pop("_isLive", None)
+        it.pop("_homeTid", None)
+        it.pop("_awayTid", None)
+        it.pop("_comp", None)
 
     payload = {
         "source": "ESPN Live Scoreboard + Standings (Dixon-Coles Model)",
