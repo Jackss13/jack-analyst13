@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jack-analyst-pwa-v9';
+const CACHE_NAME = 'jack-analyst-pwa-v10';
 const ASSETS = [
   './',
   './index.html',

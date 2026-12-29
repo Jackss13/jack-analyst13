@@ -426,7 +426,7 @@
               <span class="status-badge ${statusCls}">${statusText}</span>
               ${m.modelBasis ? `<span class="model-basis-tag">${esc(m.modelBasis)}</span>` : (m.isLiveFeed ? `<span class="live-feed-tag">REAL-TIME</span>` : '')}
               ${m.weaknessMeta && (m.weaknessMeta.home.penaltyPct > 0 || m.weaknessMeta.away.penaltyPct > 0)
-                ? `<span class="weakness-badge" title="Prediksi sudah disesuaikan faktor cedera / kartu / kelelahan">⚠ ${m.weaknessMeta.home.penaltyPct > 0 ? `${esc(m.home.code)} -${m.weaknessMeta.home.penaltyPct}%` : ''}${m.weaknessMeta.home.penaltyPct > 0 && m.weaknessMeta.away.penaltyPct > 0 ? ' · ' : ''}${m.weaknessMeta.away.penaltyPct > 0 ? `${esc(m.away.code)} -${m.weaknessMeta.away.penaltyPct}%` : ''}</span>`
+                ? `<span class="weakness-badge" title="Prediksi sudah disesuaikan otomatis faktor cedera / skorsing / rotasi / kelelahan">${m.weaknessMeta.source === 'auto' ? '⚡ AUTO ' : '⚠ '}${m.weaknessMeta.home.penaltyPct > 0 ? `${esc(m.home.code)} -${m.weaknessMeta.home.penaltyPct}%` : ''}${m.weaknessMeta.home.penaltyPct > 0 && m.weaknessMeta.away.penaltyPct > 0 ? ' · ' : ''}${m.weaknessMeta.away.penaltyPct > 0 ? `${esc(m.away.code)} -${m.weaknessMeta.away.penaltyPct}%` : ''}</span>`
                 : ''}
               ${m.score ? `<span class="live-score-pill">Skor ${esc(m.score)}</span>` : ''}
             </div>
@@ -1010,7 +1010,7 @@
         if (sum.injuries && sum.injuries.length) {
           parts.push(`
             <div class="panel-card mt-12" style="background:rgba(9,13,18,0.6)">
-              <h4 class="card-title">Laporan Pemain Cedera, Skorsing & Akumulasi Kartu</h4>
+              <h4 class="card-title">Laporan Resmi Pemain Cedera, Skorsing & Akumulasi Kartu</h4>
               <div class="breakdown-grid">
                 ${sum.injuries.map((grp) => `
                   <div class="breakdown-card away">
@@ -1026,28 +1026,124 @@
             </div>
           `);
         }
-        // Tawarkan tombol auto-apply jika ESPN mendeteksi cedera/skorsing/kartu merah/jadwal padat
+
+        // Susunan Pemain / Starting XI & Formasi Resmi (bila sudah diumumkan tim)
+        if (sum.lineups && (sum.lineups.home || sum.lineups.away)) {
+          parts.push(`
+            <div class="panel-card mt-12" style="background:rgba(9,13,18,0.6)">
+              <h4 class="card-title">Susunan Pemain Resmi (Starting XI)</h4>
+              <div class="breakdown-grid">
+                ${sum.lineups.home ? `
+                  <div class="breakdown-card home">
+                    <div class="breakdown-head"><span>${esc(m.home.name)}</span><span class="breakdown-pct">${esc(sum.lineups.home.formation || 'XI')}</span></div>
+                    <p>${sum.lineups.home.starters.map((p) => `<strong>${esc(p.name)}</strong>${p.pos ? ` (${esc(p.pos)})` : ''}`).join(' • ')}</p>
+                  </div>
+                ` : ''}
+                ${sum.lineups.away ? `
+                  <div class="breakdown-card away">
+                    <div class="breakdown-head"><span>${esc(m.away.name)}</span><span class="breakdown-pct">${esc(sum.lineups.away.formation || 'XI')}</span></div>
+                    <p>${sum.lineups.away.starters.map((p) => `<strong>${esc(p.name)}</strong>${p.pos ? ` (${esc(p.pos)})` : ''}`).join(' • ')}</p>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          `);
+        }
+
+        // Intelijen Berita Media Otomatis (deteksi rotasi/tim pelapis, cedera, skorsing, krisis)
+        if (sum.media && sum.media.length) {
+          const sigLabel = (s) => {
+            if (s === 'rotation') return '<span class="media-sig rotation">🔄 Rotasi / Tim Pelapis</span>';
+            if (s === 'suspension') return '<span class="media-sig suspension">🟥 Skorsing / Kartu</span>';
+            if (s === 'injury') return '<span class="media-sig injury">🏥 Cedera</span>';
+            if (s === 'crisis') return '<span class="media-sig crisis">📉 Krisis / Form</span>';
+            return '';
+          };
+          parts.push(`
+            <div class="panel-card mt-12" style="background:rgba(9,13,18,0.6)">
+              <div class="flex-between mb-10">
+                <h4 class="card-title mb-0">Intelijen Berita Media Terbaru (Otomatis)</h4>
+                <span class="model-basis-tag">GOOGLE NEWS RSS</span>
+              </div>
+              <div class="media-list">
+                ${sum.media.map((n) => `
+                  <div class="media-item">
+                    <div class="media-sigs">${(n.signals || []).map(sigLabel).join('')}
+                      <span class="media-target">${n.target === 'home' ? esc(m.home.code) : n.target === 'away' ? esc(m.away.code) : 'Laga'}</span>
+                    </div>
+                    <a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer" class="media-title">${esc(n.title)}</a>
+                    <div class="muted-text small">${esc(n.source)}${n.pubDate ? ` • ${esc(n.pubDate)}` : ''}</div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `);
+        }
+
+        // Deteksi otomatis & auto-apply ke prediksi bila belum ada override manual dari pengguna
         if (sum.weakness) {
           const wh = sum.weakness.home || {};
           const wa = sum.weakness.away || {};
-          const hasAny = (wh.injuries || wh.suspensions || wh.doubtful || wh.redCards || (wh.restDays && wh.restDays <= 3) ||
-            wa.injuries || wa.suspensions || wa.doubtful || wa.redCards || (wa.restDays && wa.restDays <= 3));
+          const hasAny = (wh.injuries || wh.suspensions || wh.doubtful || wh.redCards || wh.rotation || wh.badForm || (wh.restDays && wh.restDays <= 3) ||
+            wa.injuries || wa.suspensions || wa.doubtful || wa.redCards || wa.rotation || wa.badForm || (wa.restDays && wa.restDays <= 3));
           if (hasAny) {
+            const autoObj = {
+              home: {
+                injuries: wh.injuries || 0,
+                suspensions: wh.suspensions || 0,
+                doubtful: wh.doubtful || 0,
+                redCards: wh.redCards || 0,
+                restDays: wh.restDays ?? null,
+                fatigued: wh.restDays !== null && wh.restDays !== undefined && wh.restDays <= 3,
+                rotation: Boolean(wh.rotation),
+                badForm: Boolean(wh.badForm),
+              },
+              away: {
+                injuries: wa.injuries || 0,
+                suspensions: wa.suspensions || 0,
+                doubtful: wa.doubtful || 0,
+                redCards: wa.redCards || 0,
+                restDays: wa.restDays ?? null,
+                fatigued: wa.restDays !== null && wa.restDays !== undefined && wa.restDays <= 3,
+                rotation: Boolean(wa.rotation),
+                badForm: Boolean(wa.badForm),
+              },
+              source: 'auto',
+            };
+
+            const existing = state.weaknessOverrides[m.id];
+            const shouldAutoApply = !existing || existing.source === 'auto';
+            const changed = shouldAutoApply && JSON.stringify(existing || {}) !== JSON.stringify(autoObj);
+
             parts.unshift(`
-              <div class="panel-card mt-12" style="background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.35)">
+              <div class="panel-card mt-12" style="background:rgba(245,158,11,0.09);border-color:rgba(245,158,11,0.38)">
                 <div class="flex-between" style="flex-wrap:wrap;gap:8px">
                   <div>
-                    <strong style="color:#fcd34d;font-size:0.86rem">⚠ Faktor Pelemahan Terdeteksi Otomatis dari ESPN</strong>
+                    <strong style="color:#fcd34d;font-size:0.86rem">⚡ ${shouldAutoApply ? 'Otomatis Diterapkan ke Prediksi' : 'Terdeteksi dari ESPN & Media'}</strong>
                     <div class="muted-text small">
-                      ${esc(m.home.name)}: ${wh.injuries || 0} cedera, ${wh.suspensions || 0} skors/kartu, ${wh.redCards || 0} merah${wh.restDays ? `, istirahat ${wh.restDays} hr` : ''}
+                      ${esc(m.home.name)}: ${wh.injuries || 0} cedera, ${wh.suspensions || 0} skors/kartu${wh.rotation ? ', <strong>ROTASI/PELAPIS</strong>' : ''}${wh.badForm ? ', krisis' : ''}${wh.redCards ? `, ${wh.redCards} merah` : ''}${wh.restDays ? `, istirahat ${wh.restDays} hr` : ''}
                       &nbsp;|&nbsp;
-                      ${esc(m.away.name)}: ${wa.injuries || 0} cedera, ${wa.suspensions || 0} skors/kartu, ${wa.redCards || 0} merah${wa.restDays ? `, istirahat ${wa.restDays} hr` : ''}
+                      ${esc(m.away.name)}: ${wa.injuries || 0} cedera, ${wa.suspensions || 0} skors/kartu${wa.rotation ? ', <strong>ROTASI/PELAPIS</strong>' : ''}${wa.badForm ? ', krisis' : ''}${wa.redCards ? `, ${wa.redCards} merah` : ''}${wa.restDays ? `, istirahat ${wa.restDays} hr` : ''}
                     </div>
                   </div>
-                  <button class="btn btn-primary btn-sm" id="btnAutoApplyEspnWeakness">Masukkan ke Kalkulasi</button>
+                  ${!shouldAutoApply ? `<button class="btn btn-primary btn-sm" id="btnAutoApplyEspnWeakness">Pakai Data Otomatis</button>` : `<span class="insight-pill strong">Auto-Aktif ✓</span>`}
                 </div>
               </div>
             `);
+
+            if (changed) {
+              state.weaknessOverrides[m.id] = autoObj;
+              saveJSON(STORAGE_KEYS.weakness, state.weaknessOverrides);
+              applySavedWeaknessToMatch(m);
+              renderAll();
+              toast(`Otomatis disesuaikan dari ESPN & Media: ${m.home.name} vs ${m.away.name}`);
+              // Segarkan header prediksi modal tanpa loop infinite (flag _autoRefreshed)
+              if (!m._autoRefreshed) {
+                m._autoRefreshed = true;
+                openMatchDetail(m.id);
+                return;
+              }
+            }
           }
         }
         if (sum.h2h && sum.h2h.length) {
@@ -1080,6 +1176,8 @@
                 redCards: wh.redCards || 0,
                 restDays: wh.restDays ?? null,
                 fatigued: wh.restDays !== null && wh.restDays !== undefined && wh.restDays <= 3,
+                rotation: Boolean(wh.rotation),
+                badForm: Boolean(wh.badForm),
               },
               away: {
                 injuries: wa.injuries || 0,
@@ -1088,6 +1186,8 @@
                 redCards: wa.redCards || 0,
                 restDays: wa.restDays ?? null,
                 fatigued: wa.restDays !== null && wa.restDays !== undefined && wa.restDays <= 3,
+                rotation: Boolean(wa.rotation),
+                badForm: Boolean(wa.badForm),
               },
               source: 'auto',
             };
@@ -1095,7 +1195,7 @@
             applySavedWeaknessToMatch(m);
             renderAll();
             openMatchDetail(m.id);
-            toast('Faktor cedera/kartu/kelelahan ESPN diterapkan ke prediksi!');
+            toast('Data otomatis ESPN & Media diterapkan!');
           });
         }
       });
@@ -2236,6 +2336,8 @@
       }
       renderAll();
       if (state.activeView === 'toppicks') renderTopPicks();
+      // Auto-scan intelijen media + cedera/skorsing/rotasi untuk 6 laga teratas secara senyap
+      autoScanTopMatchesIntelligence();
     } catch (err) {
       state.matches = [...state.customMatches];
       const hint = location.protocol === 'file:'
@@ -2257,6 +2359,70 @@
   function registerSW() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+  }
+
+  let _autoScanRunning = false;
+  async function autoScanTopMatchesIntelligence() {
+    if (_autoScanRunning || typeof window.JackLive?.fetchMatchSummary !== 'function') return;
+    _autoScanRunning = true;
+    try {
+      const candidates = state.liveMatches
+        .filter((m) => m.eventId && m.leaguePath && (m.status === 'LIVE' || m.status === 'TODAY' || m.status === 'TOMORROW'))
+        .sort((a, b) => (b.status === 'LIVE' ? 1 : 0) - (a.status === 'LIVE' ? 1 : 0) || (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0) || b.pick.confidence - a.pick.confidence)
+        .slice(0, 6);
+
+      let updatedCount = 0;
+      for (let i = 0; i < candidates.length; i += 2) {
+        const batch = candidates.slice(i, i + 2);
+        await Promise.all(batch.map(async (m) => {
+          const existing = state.weaknessOverrides[m.id];
+          if (existing && existing.source === 'manual') return; // hormati editan manual user
+          const sum = await window.JackLive.fetchMatchSummary(m);
+          if (!sum?.weakness) return;
+          const wh = sum.weakness.home || {};
+          const wa = sum.weakness.away || {};
+          const hasAny = (wh.injuries || wh.suspensions || wh.doubtful || wh.redCards || wh.rotation || wh.badForm || (wh.restDays && wh.restDays <= 3) ||
+            wa.injuries || wa.suspensions || wa.doubtful || wa.redCards || wa.rotation || wa.badForm || (wa.restDays && wa.restDays <= 3));
+          if (!hasAny) return;
+          state.weaknessOverrides[m.id] = {
+            home: {
+              injuries: wh.injuries || 0,
+              suspensions: wh.suspensions || 0,
+              doubtful: wh.doubtful || 0,
+              redCards: wh.redCards || 0,
+              restDays: wh.restDays ?? null,
+              fatigued: wh.restDays !== null && wh.restDays !== undefined && wh.restDays <= 3,
+              rotation: Boolean(wh.rotation),
+              badForm: Boolean(wh.badForm),
+            },
+            away: {
+              injuries: wa.injuries || 0,
+              suspensions: wa.suspensions || 0,
+              doubtful: wa.doubtful || 0,
+              redCards: wa.redCards || 0,
+              restDays: wa.restDays ?? null,
+              fatigued: wa.restDays !== null && wa.restDays !== undefined && wa.restDays <= 3,
+              rotation: Boolean(wa.rotation),
+              badForm: Boolean(wa.badForm),
+            },
+            source: 'auto',
+          };
+          applySavedWeaknessToMatch(m);
+          updatedCount++;
+        }));
+      }
+
+      if (updatedCount > 0) {
+        saveJSON(STORAGE_KEYS.weakness, state.weaknessOverrides);
+        renderAll();
+        if (state.activeView === 'toppicks') renderTopPicks();
+        toast(`Auto-scan media & cedera selesai: ${updatedCount} laga disesuaikan`);
+      }
+    } catch {
+      // silent background scan
+    } finally {
+      _autoScanRunning = false;
     }
   }
 

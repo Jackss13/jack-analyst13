@@ -391,6 +391,44 @@ a { color: inherit; text-decoration: none; }
   color: var(--text-secondary);
 }
 .weakness-checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.media-list { display: flex; flex-direction: column; gap: 9px; }
+.media-item {
+  background: rgba(23, 33, 44, 0.72);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.media-sigs { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.media-sig {
+  font-size: 0.66rem;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 99px;
+}
+.media-sig.rotation { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+.media-sig.suspension { background: rgba(244, 63, 94, 0.18); color: #fda4af; }
+.media-sig.injury { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+.media-sig.crisis { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; }
+.media-target {
+  font-size: 0.65rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-left: auto;
+}
+.media-title {
+  color: var(--text-main);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.38;
+  text-decoration: none;
+}
+.media-title:hover { color: var(--cyan); text-decoration: underline; }
 @media (max-width: 680px) {
   .weakness-grid { grid-template-columns: 1fr; }
 }

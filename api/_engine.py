@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime as dt
+import html
 import json
+import re
 import threading
 import time
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 CACHE_TTL_SECONDS = 60
 STANDINGS_TTL_SECONDS = 900  # Klasemen diperbarui tiap 15 menit
@@ -176,6 +180,160 @@ def get_standings_map(force: bool = False) -> dict:
             _standings_cache["ts"] = now
             _standings_cache["data"] = result
     return result or (_standings_cache["data"] if isinstance(_standings_cache["data"], dict) else {})
+
+
+_SIGNAL_PATTERNS = {
+    "rotation": re.compile(
+        r"\b(rotat(?:e|ed|ion|ing)|second[- ]string|reserve(?:s| team)?|b[- ]team|weakened|rest(?:ed|ing)|youth|fringe|wholesale changes|squad changes|pelapis|rotasi|cadangan|istirahatkan|simpan tenaga|tim kedua)\b",
+        re.I,
+    ),
+    "suspension": re.compile(
+        r"\b(suspend(?:ed|s)?|suspension|banned|ban\b|red card|yellow card|accumulat(?:ed|ion)|miss(?:es|ing)? .*card|skors|akumulasi|sanksi|kartu merah|kartu kuning)\b",
+        re.I,
+    ),
+    "injury": re.compile(
+        r"\b(injur(?:y|ed|ies)|ruled out|sidelined|miss(?:es|ing)? (?:the )?(?:match|game|clash|trip)|doubt(?:ful)?|hamstring|knee|ankle|fitness|blow|out for|cedera|absen|menepi|diragukan|tumbang|operasi)\b",
+        re.I,
+    ),
+    "crisis": re.compile(
+        r"\b(crisis|sacked|turmoil|unrest|dressing room|bust[- ]up|winless|losing streak|slump|krisis|dipecat|konflik|internal|puasa menang|terpuruk)\b",
+        re.I,
+    ),
+}
+
+_news_cache: dict[str, dict[str, object]] = {}
+NEWS_TTL_SECONDS = 300
+
+
+def _strip_html(text: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", " ", text or "")).strip()
+
+
+def fetch_media_intelligence(home_name: str, away_name: str) -> dict:
+    """Mengambil berita media terbaru via Google News RSS (tanpa API key)
+    untuk mendeteksi sinyal cedera, akumulasi kartu/skorsing, rotasi/tim pelapis, dan krisis tim."""
+    if not home_name or not away_name:
+        return {"items": [], "homeFlags": {}, "awayFlags": {}}
+
+    cache_key = f"{home_name.lower()}::{away_name.lower()}"
+    now = time.time()
+    with _cache_lock:
+        cached = _news_cache.get(cache_key)
+        if cached and (now - float(cached.get("ts", 0.0))) < NEWS_TTL_SECONDS:
+            return cached["data"]  # type: ignore[return-value]
+
+    q_str = f'("{home_name}" OR "{away_name}") (injury OR suspended OR lineup OR rotated OR weakened OR rested OR cedera OR absen OR rotasi OR pelapis) when:4d'
+    rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q_str)}&hl=en-US&gl=US&ceid=US:en"
+
+    items = []
+    home_flags = {"rotation": False, "badForm": False, "injuryHints": 0, "suspensionHints": 0}
+    away_flags = {"rotation": False, "badForm": False, "injuryHints": 0, "suspensionHints": 0}
+
+    try:
+        req = urllib.request.Request(rss_url, headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml"})
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            if resp.status == 200:
+                xml_bytes = resp.read()
+                root = ET.fromstring(xml_bytes)
+                h_low = home_name.lower()
+                a_low = away_name.lower()
+                # Ambil kata kunci pendek nama tim (hindari kata umum seperti FC/United/City)
+                skip_words = {"fc", "sc", "cf", "ac", "as", "al", "united", "city", "real", "club", "sporting", "athletic", "de", "la"}
+                h_tokens = [t for t in re.split(r"\W+", h_low) if len(t) >= 4 and t not in skip_words] or [h_low]
+                a_tokens = [t for t in re.split(r"\W+", a_low) if len(t) >= 4 and t not in skip_words] or [a_low]
+
+                for node in root.findall("./channel/item")[:10]:
+                    title = _strip_html(node.findtext("title") or "")
+                    link = (node.findtext("link") or "").strip()
+                    pub = (node.findtext("pubDate") or "").strip()
+                    source_el = node.find("source")
+                    source = _strip_html(source_el.text if source_el is not None and source_el.text else "")
+                    if not title:
+                        continue
+
+                    # Bersihkan akhiran " - Nama Media" dari judul bila ada
+                    if source and title.endswith(f" - {source}"):
+                        title = title[: -(len(source) + 3)].strip()
+
+                    t_low = title.lower()
+                    matched_signals = [sig for sig, pat in _SIGNAL_PATTERNS.items() if pat.search(t_low)]
+                    if not matched_signals:
+                        continue
+
+                    mentions_h = h_low in t_low or any(re.search(rf"\b{re.escape(tok)}\b", t_low) for tok in h_tokens)
+                    mentions_a = a_low in t_low or any(re.search(rf"\b{re.escape(tok)}\b", t_low) for tok in a_tokens)
+                    target = "both" if (mentions_h and mentions_a) else ("home" if mentions_h else ("away" if mentions_a else "match"))
+
+                    # Update flag pelemahan hanya bila judul jelas menyebut salah satu tim secara spesifik
+                    if target == "home":
+                        if "rotation" in matched_signals:
+                            home_flags["rotation"] = True
+                        if "crisis" in matched_signals:
+                            home_flags["badForm"] = True
+                        if "injury" in matched_signals:
+                            home_flags["injuryHints"] += 1
+                        if "suspension" in matched_signals:
+                            home_flags["suspensionHints"] += 1
+                    elif target == "away":
+                        if "rotation" in matched_signals:
+                            away_flags["rotation"] = True
+                        if "crisis" in matched_signals:
+                            away_flags["badForm"] = True
+                        if "injury" in matched_signals:
+                            away_flags["injuryHints"] += 1
+                        if "suspension" in matched_signals:
+                            away_flags["suspensionHints"] += 1
+
+                    items.append({
+                        "title": title[:160],
+                        "source": source or "Media",
+                        "link": link,
+                        "pubDate": pub[:16],
+                        "signals": matched_signals,
+                        "target": target,
+                    })
+                    if len(items) >= 6:
+                        break
+    except Exception:
+        pass
+
+    data = {
+        "items": items,
+        "homeFlags": home_flags,
+        "awayFlags": away_flags,
+    }
+    with _cache_lock:
+        _news_cache[cache_key] = {"ts": now, "data": data}
+    return data
+
+
+def _extract_rosters(raw: dict, home_team_id: str, away_team_id: str) -> dict:
+    """Mengambil formasi & starting XI resmi bila sudah diumumkan oleh tim/ESPN."""
+    out = {"home": None, "away": None}
+    for r in raw.get("rosters", [])[:2]:
+        team = r.get("team", {})
+        tid = str(team.get("id", ""))
+        side = r.get("homeAway") or ("home" if tid and tid == home_team_id else ("away" if tid and tid == away_team_id else ""))
+        if side not in ("home", "away"):
+            continue
+        roster_list = r.get("roster") or []
+        starters = []
+        bench_cnt = 0
+        for p in roster_list:
+            ath = p.get("athlete", {})
+            name = ath.get("shortName") or ath.get("displayName") or ""
+            pos = (p.get("position") or ath.get("position") or {}).get("abbreviation") or ""
+            if p.get("starter"):
+                starters.append({"name": name, "pos": pos})
+            else:
+                bench_cnt += 1
+        if starters:
+            out[side] = {
+                "formation": r.get("formation") or "",
+                "starters": starters[:11],
+                "benchCount": bench_cnt,
+            }
+    return out
 
 
 def fetch_event_summary(path: str, event_id: str) -> dict:
@@ -358,6 +516,23 @@ def fetch_event_summary(path: str, event_id: str) -> dict:
             if k in sh and k in sa:
                 box_stats.append({"label": label, "away": sa[k], "home": sh[k]})
 
+    # Ekstrak lineup / starting XI & formasi resmi (jika sudah diumumkan)
+    lineups = _extract_rosters(raw, home_team_id, away_team_id)
+
+    # Ekstrak intelijen media otomatis via Google News RSS (cedera, skorsing, rotasi/pelapis, krisis)
+    media = fetch_media_intelligence(home_team_name, away_team_name)
+    for side_key, flag_key in (("home", "homeFlags"), ("away", "awayFlags")):
+        mf = media.get(flag_key, {})
+        weakness[side_key]["rotation"] = bool(mf.get("rotation"))
+        weakness[side_key]["badForm"] = bool(mf.get("badForm"))
+        weakness[side_key]["mediaInjuryHints"] = int(mf.get("injuryHints") or 0)
+        weakness[side_key]["mediaSuspensionHints"] = int(mf.get("suspensionHints") or 0)
+        # Jika ESPN belum punya daftar resmi absen/skors tapi media jelas memberitakan, catat konservatif (maks +2/+1)
+        if weakness[side_key]["injuries"] == 0 and mf.get("injuryHints"):
+            weakness[side_key]["injuries"] = min(2, int(mf["injuryHints"]))
+        if weakness[side_key]["suspensions"] == 0 and mf.get("suspensionHints"):
+            weakness[side_key]["suspensions"] = min(1, int(mf["suspensionHints"]))
+
     result = {
         "ok": True,
         "h2h": h2h,
@@ -365,6 +540,8 @@ def fetch_event_summary(path: str, event_id: str) -> dict:
         "market": market,
         "injuries": injuries,
         "boxStats": box_stats,
+        "lineups": lineups,
+        "media": media.get("items", []),
         "weakness": weakness,
     }
     with _cache_lock:
