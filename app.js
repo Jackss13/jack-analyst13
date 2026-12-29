@@ -805,52 +805,97 @@
       <div class="panel-card mt-12 weakness-panel" id="weaknessPanel">
         <div class="flex-between mb-10" style="flex-wrap:wrap;gap:8px">
           <div>
-            <h4 class="card-title mb-0">Faktor Pelemahan Tim (Cedera, Kartu, Kelelahan)</h4>
-            <div class="muted-text small">Ubah angka/opsi sesuai berita terbaru untuk menghitung ulang xG, peluang, skor, Over 2.5 & BTTS secara otomatis.</div>
+            <h4 class="card-title mb-0">Faktor Pelemahan Tim (Otomatis)</h4>
+            <div class="muted-text small">Dihitung otomatis dari laporan cedera, skorsing/akumulasi kartu, kartu merah, jadwal padat, dan berita media (rotasi/tim pelapis).</div>
           </div>
           <span class="insight-pill ${m.weaknessMeta ? 'strong' : 'neutral'}" id="weaknessStatusTag">
-            ${m.weaknessMeta ? `Aktif (${m.weaknessMeta.source === 'auto' ? 'Auto ESPN' : 'Kustom Analis'})` : 'Default (Skuad Fit)'}
+            ${m.weaknessMeta ? (m.weaknessMeta.source === 'auto' ? '⚡ Auto-Aktif (ESPN + Media)' : 'Koreksi Manual') : '⟳ Menunggu / Skuad Fit'}
           </span>
         </div>
         ${(() => {
           const ov = state.weaknessOverrides[m.id] || { home: {}, away: {} };
           const h = ov.home || {};
           const a = ov.away || {};
+          const hMeta = m.weaknessMeta?.home || { penaltyPct: 0, label: 'Skuad Fit', level: 'solid', reasons: [] };
+          const aMeta = m.weaknessMeta?.away || { penaltyPct: 0, label: 'Skuad Fit', level: 'solid', reasons: [] };
           return `
             <div class="weakness-grid">
               <div class="weakness-team-box">
-                <div class="weakness-team-title">${esc(m.home.name)} <span class="muted-text small">(Home)</span></div>
-                <div class="weakness-fields">
-                  <label>Cedera Inti <input type="number" min="0" max="8" value="${Number(h.injuries) || 0}" id="wkHInj" class="form-control form-control-sm" /></label>
-                  <label>Skors / Akum. Kartu <input type="number" min="0" max="6" value="${Number(h.suspensions) || 0}" id="wkHSus" class="form-control form-control-sm" /></label>
-                  <label>Diragukan Tampil <input type="number" min="0" max="6" value="${Number(h.doubtful) || 0}" id="wkHDbt" class="form-control form-control-sm" /></label>
-                  <label>Kartu Merah Live <input type="number" min="0" max="3" value="${Number(h.redCards) || 0}" id="wkHRed" class="form-control form-control-sm" /></label>
+                <div class="flex-between mb-10">
+                  <div class="weakness-team-title mb-0">${esc(m.home.name)} <span class="muted-text small">(Home)</span></div>
+                  <span class="wk-pill ${esc(hMeta.level)}">${hMeta.penaltyPct > 0 ? `-${hMeta.penaltyPct}%` : 'Fit'}</span>
                 </div>
-                <div class="weakness-checks">
-                  <label><input type="checkbox" id="wkHFat" ${h.fatigued ? 'checked' : ''} /> Jadwal padat / lelah</label>
-                  <label><input type="checkbox" id="wkHRot" ${h.rotation ? 'checked' : ''} /> Rotasi skuad</label>
-                  <label><input type="checkbox" id="wkHBad" ${h.badForm ? 'checked' : ''} /> Krisis / form turun</label>
+                <div class="wk-chips">
+                  <span>🏥 Cedera: <strong>${Number(h.injuries) || 0}</strong></span>
+                  <span>🟥 Skors/Kartu: <strong>${Number(h.suspensions) || 0}</strong></span>
+                  <span>🟨 Diragukan: <strong>${Number(h.doubtful) || 0}</strong></span>
+                  <span>⛔ Merah Live: <strong>${Number(h.redCards) || 0}</strong></span>
+                </div>
+                <div class="wk-flags">
+                  ${h.fatigued ? `<span class="media-sig crisis">😫 Jadwal Padat${h.restDays ? ` (${h.restDays} hr)` : ''}</span>` : ''}
+                  ${h.rotation ? `<span class="media-sig rotation">🔄 Rotasi / Tim Pelapis</span>` : ''}
+                  ${h.badForm ? `<span class="media-sig suspension">📉 Krisis / Form Turun</span>` : ''}
+                  ${(!h.fatigued && !h.rotation && !h.badForm && !hMeta.penaltyPct) ? `<span class="muted-text small">Tidak ada faktor pelemahan terdeteksi.</span>` : ''}
                 </div>
               </div>
+
               <div class="weakness-team-box away">
-                <div class="weakness-team-title">${esc(m.away.name)} <span class="muted-text small">(Away)</span></div>
-                <div class="weakness-fields">
-                  <label>Cedera Inti <input type="number" min="0" max="8" value="${Number(a.injuries) || 0}" id="wkAInj" class="form-control form-control-sm" /></label>
-                  <label>Skors / Akum. Kartu <input type="number" min="0" max="6" value="${Number(a.suspensions) || 0}" id="wkASus" class="form-control form-control-sm" /></label>
-                  <label>Diragukan Tampil <input type="number" min="0" max="6" value="${Number(a.doubtful) || 0}" id="wkADbt" class="form-control form-control-sm" /></label>
-                  <label>Kartu Merah Live <input type="number" min="0" max="3" value="${Number(a.redCards) || 0}" id="wkARed" class="form-control form-control-sm" /></label>
+                <div class="flex-between mb-10">
+                  <div class="weakness-team-title mb-0">${esc(m.away.name)} <span class="muted-text small">(Away)</span></div>
+                  <span class="wk-pill ${esc(aMeta.level)}">${aMeta.penaltyPct > 0 ? `-${aMeta.penaltyPct}%` : 'Fit'}</span>
                 </div>
-                <div class="weakness-checks">
-                  <label><input type="checkbox" id="wkAFat" ${a.fatigued ? 'checked' : ''} /> Jadwal padat / lelah</label>
-                  <label><input type="checkbox" id="wkARot" ${a.rotation ? 'checked' : ''} /> Rotasi skuad</label>
-                  <label><input type="checkbox" id="wkABad" ${a.badForm ? 'checked' : ''} /> Krisis / form turun</label>
+                <div class="wk-chips">
+                  <span>🏥 Cedera: <strong>${Number(a.injuries) || 0}</strong></span>
+                  <span>🟥 Skors/Kartu: <strong>${Number(a.suspensions) || 0}</strong></span>
+                  <span>🟨 Diragukan: <strong>${Number(a.doubtful) || 0}</strong></span>
+                  <span>⛔ Merah Live: <strong>${Number(a.redCards) || 0}</strong></span>
+                </div>
+                <div class="wk-flags">
+                  ${a.fatigued ? `<span class="media-sig crisis">😫 Jadwal Padat${a.restDays ? ` (${a.restDays} hr)` : ''}</span>` : ''}
+                  ${a.rotation ? `<span class="media-sig rotation">🔄 Rotasi / Tim Pelapis</span>` : ''}
+                  ${a.badForm ? `<span class="media-sig suspension">📉 Krisis / Form Turun</span>` : ''}
+                  ${(!a.fatigued && !a.rotation && !a.badForm && !aMeta.penaltyPct) ? `<span class="muted-text small">Tidak ada faktor pelemahan terdeteksi.</span>` : ''}
                 </div>
               </div>
             </div>
-            <div class="flex-row gap-8 mt-12" style="flex-wrap:wrap">
-              <button class="btn btn-primary btn-sm" id="btnApplyWeakness">Terapkan & Hitung Ulang Prediksi</button>
-              <button class="btn btn-danger-ghost btn-sm" id="btnResetWeakness">Reset Kondisi Skuad</button>
-            </div>
+
+            <details class="wk-manual-details mt-12">
+              <summary>Koreksi manual (opsional — jika ada info baru yang belum masuk media)</summary>
+              <div class="weakness-grid mt-12">
+                <div class="weakness-team-box">
+                  <div class="weakness-team-title">${esc(m.home.name)}</div>
+                  <div class="weakness-fields">
+                    <label>Cedera Inti <input type="number" min="0" max="8" value="${Number(h.injuries) || 0}" id="wkHInj" class="form-control form-control-sm" /></label>
+                    <label>Skors / Akum. Kartu <input type="number" min="0" max="6" value="${Number(h.suspensions) || 0}" id="wkHSus" class="form-control form-control-sm" /></label>
+                    <label>Diragukan Tampil <input type="number" min="0" max="6" value="${Number(h.doubtful) || 0}" id="wkHDbt" class="form-control form-control-sm" /></label>
+                    <label>Kartu Merah Live <input type="number" min="0" max="3" value="${Number(h.redCards) || 0}" id="wkHRed" class="form-control form-control-sm" /></label>
+                  </div>
+                  <div class="weakness-checks">
+                    <label><input type="checkbox" id="wkHFat" ${h.fatigued ? 'checked' : ''} /> Jadwal padat / lelah</label>
+                    <label><input type="checkbox" id="wkHRot" ${h.rotation ? 'checked' : ''} /> Rotasi / tim pelapis</label>
+                    <label><input type="checkbox" id="wkHBad" ${h.badForm ? 'checked' : ''} /> Krisis / form turun</label>
+                  </div>
+                </div>
+                <div class="weakness-team-box away">
+                  <div class="weakness-team-title">${esc(m.away.name)}</div>
+                  <div class="weakness-fields">
+                    <label>Cedera Inti <input type="number" min="0" max="8" value="${Number(a.injuries) || 0}" id="wkAInj" class="form-control form-control-sm" /></label>
+                    <label>Skors / Akum. Kartu <input type="number" min="0" max="6" value="${Number(a.suspensions) || 0}" id="wkASus" class="form-control form-control-sm" /></label>
+                    <label>Diragukan Tampil <input type="number" min="0" max="6" value="${Number(a.doubtful) || 0}" id="wkADbt" class="form-control form-control-sm" /></label>
+                    <label>Kartu Merah Live <input type="number" min="0" max="3" value="${Number(a.redCards) || 0}" id="wkARed" class="form-control form-control-sm" /></label>
+                  </div>
+                  <div class="weakness-checks">
+                    <label><input type="checkbox" id="wkAFat" ${a.fatigued ? 'checked' : ''} /> Jadwal padat / lelah</label>
+                    <label><input type="checkbox" id="wkARot" ${a.rotation ? 'checked' : ''} /> Rotasi / tim pelapis</label>
+                    <label><input type="checkbox" id="wkABad" ${a.badForm ? 'checked' : ''} /> Krisis / form turun</label>
+                  </div>
+                </div>
+              </div>
+              <div class="flex-row gap-8 mt-12" style="flex-wrap:wrap">
+                <button class="btn btn-primary btn-sm" id="btnApplyWeakness">Simpan Koreksi Manual</button>
+                <button class="btn btn-danger-ghost btn-sm" id="btnResetWeakness">Kembalikan ke Otomatis</button>
+              </div>
+            </details>
           `;
         })()}
       </div>
@@ -2370,11 +2415,11 @@
       const candidates = state.liveMatches
         .filter((m) => m.eventId && m.leaguePath && (m.status === 'LIVE' || m.status === 'TODAY' || m.status === 'TOMORROW'))
         .sort((a, b) => (b.status === 'LIVE' ? 1 : 0) - (a.status === 'LIVE' ? 1 : 0) || (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0) || b.pick.confidence - a.pick.confidence)
-        .slice(0, 6);
+        .slice(0, 12);
 
       let updatedCount = 0;
-      for (let i = 0; i < candidates.length; i += 2) {
-        const batch = candidates.slice(i, i + 2);
+      for (let i = 0; i < candidates.length; i += 3) {
+        const batch = candidates.slice(i, i + 3);
         await Promise.all(batch.map(async (m) => {
           const existing = state.weaknessOverrides[m.id];
           if (existing && existing.source === 'manual') return; // hormati editan manual user

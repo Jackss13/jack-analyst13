@@ -391,6 +391,40 @@ a { color: inherit; text-decoration: none; }
   color: var(--text-secondary);
 }
 .weakness-checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.wk-pill {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+.wk-pill.solid { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; }
+.wk-pill.mild { background: rgba(45, 212, 191, 0.16); color: #5eead4; }
+.wk-pill.warn { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+.wk-pill.critical { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
+.wk-chips {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.wk-chips span {
+  background: rgba(9, 13, 18, 0.52);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 7px;
+}
+.wk-chips strong { color: var(--text-main); }
+.wk-flags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.wk-manual-details summary {
+  cursor: pointer;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  user-select: none;
+  padding: 4px 0;
+}
+.wk-manual-details summary:hover { color: var(--cyan); }
 .media-list { display: flex; flex-direction: column; gap: 9px; }
 .media-item {
   background: rgba(23, 33, 44, 0.72);
