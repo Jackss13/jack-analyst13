@@ -72,8 +72,14 @@
     riskFilter: 'all',
     sortBy: 'featured',
     searchQuery: '',
+    renderLimit: 30,
     deferredInstallPrompt: null,
   };
+
+  const RENDER_STEP = 30;
+  let _searchDebounceTimer = null;
+  let _renderRafId = null;
+  let _loadMoreObserver = null;
 
   // ================= UTILITIES =================
   function loadJSON(key, fallback) {
@@ -186,7 +192,7 @@
   function teamCrest(team) {
     const code = esc((team.code || team.name.slice(0, 3)).toUpperCase());
     if (team.logo && /^https?:\/\//i.test(team.logo)) {
-      return `<img class="team-logo-img" src="${esc(team.logo)}" alt="${code}" loading="lazy" onerror="this.outerHTML='<span class=&quot;team-crest&quot; style=&quot;background:${esc(team.color || '#1d4ed8')};color:${getContrastColor(team.color)}&quot;>${code}</span>'" />`;
+      return `<img class="team-logo-img" src="${esc(team.logo)}" alt="${code}" width="24" height="24" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;team-crest&quot; style=&quot;background:${esc(team.color || '#1d4ed8')};color:${getContrastColor(team.color)}&quot;>${code}</span>'" />`;
     }
     return `<span class="team-crest" style="background:${esc(team.color || '#1d4ed8')};color:${getContrastColor(team.color)}">${code}</span>`;
   }
@@ -385,10 +391,22 @@
   }
 
   // ================= MATCH LIST =================
+  function scheduleRenderMatches() {
+    if (_renderRafId) cancelAnimationFrame(_renderRafId);
+    _renderRafId = requestAnimationFrame(() => {
+      _renderRafId = null;
+      renderMatches();
+    });
+  }
+
   function renderMatches() {
     const list = getFilteredMatches();
     const container = document.getElementById('matchList');
     document.getElementById('matchesCountText').textContent = `${list.length} laga`;
+    if (_loadMoreObserver) {
+      _loadMoreObserver.disconnect();
+      _loadMoreObserver = null;
+    }
 
     if (list.length === 0) {
       if (state.matches.length === 0) {
@@ -431,7 +449,10 @@
       return;
     }
 
-    container.innerHTML = list.map((m) => {
+    const visibleList = list.slice(0, state.renderLimit);
+    const remaining = list.length - visibleList.length;
+
+    container.innerHTML = visibleList.map((m) => {
       const fav = state.favorites.includes(m.id);
       const statusCls = m.status === 'LIVE' ? 'live' : m.status === 'TODAY' ? 'today' : m.status === 'FINISHED' ? 'finished' : 'tomorrow';
       const statusText = m.status === 'LIVE' ? `<span class="live-dot" style="margin-right:3px"></span>${esc(m.timeLabel)}` : esc(m.timeLabel);
@@ -560,7 +581,33 @@
           </div>
         </article>
       `;
-    }).join('');
+    }).join('') + (remaining > 0 ? `
+      <div class="load-more-wrap" id="loadMoreSentinel">
+        <button class="btn btn-outline btn-sm" id="btnLoadMoreMatches">Tampilkan ${Math.min(RENDER_STEP, remaining)} laga lagi (sisa ${remaining})</button>
+      </div>
+    ` : '');
+
+    if (remaining > 0) {
+      const btnMore = document.getElementById('btnLoadMoreMatches');
+      const loadNext = () => {
+        state.renderLimit += RENDER_STEP;
+        renderMatches();
+      };
+      if (btnMore) btnMore.addEventListener('click', loadNext, { once: true });
+      const sentinel = document.getElementById('loadMoreSentinel');
+      if (sentinel && 'IntersectionObserver' in window) {
+        _loadMoreObserver = new IntersectionObserver((entries) => {
+          if (entries.some((en) => en.isIntersecting)) {
+            if (_loadMoreObserver) {
+              _loadMoreObserver.disconnect();
+              _loadMoreObserver = null;
+            }
+            loadNext();
+          }
+        }, { rootMargin: '450px 0px' });
+        _loadMoreObserver.observe(sentinel);
+      }
+    }
   }
 
   // ================= TOP PICKS VIEW =================
@@ -2115,16 +2162,18 @@
       if (sportBtn) {
         state.sportFilter = sportBtn.dataset.sport;
         state.leagueFilter = 'all';
+        state.renderLimit = RENDER_STEP;
         renderSidebar();
-        renderMatches();
+        scheduleRenderMatches();
         return;
       }
 
       const timeBtn = e.target.closest('[data-time]');
       if (timeBtn) {
         state.timeFilter = timeBtn.dataset.time;
+        state.renderLimit = RENDER_STEP;
         renderSidebar();
-        renderMatches();
+        scheduleRenderMatches();
         closeMobileDrawers();
         return;
       }
@@ -2132,8 +2181,9 @@
       const leagueBtn = e.target.closest('[data-league]');
       if (leagueBtn) {
         state.leagueFilter = leagueBtn.dataset.league;
+        state.renderLimit = RENDER_STEP;
         renderSidebar();
-        renderMatches();
+        scheduleRenderMatches();
         closeMobileDrawers();
         return;
       }
@@ -2222,18 +2272,25 @@
       }
     });
 
-    // Search, Risk, Sort
+    // Search, Risk, Sort (debounce pencarian agar input & scroll tetap mulus)
     document.getElementById('searchInput').addEventListener('input', (e) => {
-      state.searchQuery = e.target.value;
-      renderMatches();
+      const val = e.target.value;
+      clearTimeout(_searchDebounceTimer);
+      _searchDebounceTimer = setTimeout(() => {
+        state.searchQuery = val;
+        state.renderLimit = RENDER_STEP;
+        scheduleRenderMatches();
+      }, 120);
     });
     document.getElementById('riskFilter').addEventListener('change', (e) => {
       state.riskFilter = e.target.value;
-      renderMatches();
+      state.renderLimit = RENDER_STEP;
+      scheduleRenderMatches();
     });
     document.getElementById('sortSelect').addEventListener('change', (e) => {
       state.sortBy = e.target.value;
-      renderMatches();
+      state.renderLimit = RENDER_STEP;
+      scheduleRenderMatches();
     });
 
     // Mobile Drawers
@@ -2675,10 +2732,12 @@
     }
   }
 
-  function applySavedWeaknessToMatch(m) {
+  function applySavedWeaknessToMatch(m, force = false) {
     if (!m || !window.EdgeMath?.recalculateWithWeakness) return m;
     const ov = state.weaknessOverrides[m.id];
     if (!ov) return m;
+    const sig = JSON.stringify(ov);
+    if (!force && m._wkSig === sig) return m;
     if (m.baseHomeXg === undefined) m.baseHomeXg = m.home.xg;
     if (m.baseAwayXg === undefined) m.baseAwayXg = m.away.xg;
     const res = EdgeMath.recalculateWithWeakness(m, ov.home || {}, ov.away || {});
@@ -2700,6 +2759,7 @@
         bttsNo: res.poisson.fairOdds.bttsNo,
       };
     }
+    m._wkSig = sig;
     return m;
   }
 
