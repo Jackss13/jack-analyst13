@@ -12,6 +12,7 @@
     slip: 'edgescout_slip_v1',
     dataSource: 'jack_data_source_v1',
     weakness: 'jack_weakness_overrides_v1',
+    oddsSnap: 'jack_odds_snapshot_v1',
   };
 
   const SPORT_EMOJI = {
@@ -46,6 +47,8 @@
     favorites: loadJSON(STORAGE_KEYS.favorites, []),
     slip: loadJSON(STORAGE_KEYS.slip, []),
     weaknessOverrides: loadJSONObj(STORAGE_KEYS.weakness, {}),
+    oddsSnapshot: loadJSONObj(STORAGE_KEYS.oddsSnap, {}),
+    oddsMoves: {},
     dataSource: 'live',
     liveMatches: [],
     liveUpdatedWib: '',
@@ -313,8 +316,29 @@
     document.getElementById('sidebarTotalPicks').textContent = finished.length;
   }
 
+  function oddsMoveBadge(matchId, side) {
+    const dir = state.oddsMoves[matchId]?.[side];
+    if (dir === 'up') return '<span class="odds-move up" title="Odds naik">▲</span>';
+    if (dir === 'down') return '<span class="odds-move down" title="Odds turun">▼</span>';
+    return '';
+  }
+
   // ================= HERO SPOTLIGHT =================
   function renderHeroSpotlight() {
+    const kpiEl = document.getElementById('heroKpiStrip');
+    if (kpiEl) {
+      const liveCnt = state.matches.filter((m) => m.status === 'LIVE').length;
+      const todayCnt = state.matches.filter((m) => m.status === 'TODAY' || m.status === 'LIVE').length;
+      const leagueCnt = new Set(state.matches.map((m) => m.league)).size;
+      const oddsLiveCnt = state.matches.filter((m) => m.hasMarketOdds).length;
+      kpiEl.innerHTML = `
+        <div class="hero-kpi-chip live-chip"><strong>${liveCnt}</strong><span>Live Sekarang</span></div>
+        <div class="hero-kpi-chip green-chip"><strong>${todayCnt}</strong><span>Laga Hari Ini</span></div>
+        <div class="hero-kpi-chip cyan-chip"><strong>${leagueCnt}</strong><span>Liga Aktif</span></div>
+        <div class="hero-kpi-chip"><strong>${oddsLiveCnt}</strong><span>Odds Live</span></div>
+      `;
+    }
+
     const el = document.getElementById('heroSpotlight');
     const best = [...state.matches].sort((a, b) => b.pick.confidence - a.pick.confidence)[0];
     if (!best) {
@@ -419,12 +443,14 @@
       const selPick = isInSlip(m.id, m.pick.type);
 
       return `
-        <article class="match-card">
+        <article class="match-card${m.status === 'LIVE' ? ' is-live' : ''}">
           <div class="match-card-top">
             <div class="match-meta">
               <span class="league-tag">${SPORT_EMOJI[m.sport]} ${esc(m.league)}</span>
               <span class="status-badge ${statusCls}">${statusText}</span>
-              ${m.modelBasis ? `<span class="model-basis-tag">${esc(m.modelBasis)}</span>` : (m.isLiveFeed ? `<span class="live-feed-tag">REAL-TIME</span>` : '')}
+              ${m.hasMarketOdds
+                ? `<span class="live-odds-tag" title="Odds asli mengikuti feed pasar real-time">● LIVE ODDS${m.marketProvider ? ` · ${esc(m.marketProvider)}` : ''}</span>`
+                : (m.modelBasis ? `<span class="model-basis-tag">${esc(m.modelBasis)}</span>` : '')}
               ${m.weaknessMeta && (m.weaknessMeta.home.penaltyPct > 0 || m.weaknessMeta.away.penaltyPct > 0)
                 ? `<span class="weakness-badge" title="Prediksi sudah disesuaikan otomatis faktor cedera / skorsing / rotasi / kelelahan">${m.weaknessMeta.source === 'auto' ? '⚡ AUTO ' : '⚠ '}${m.weaknessMeta.home.penaltyPct > 0 ? `${esc(m.home.code)} -${m.weaknessMeta.home.penaltyPct}%` : ''}${m.weaknessMeta.home.penaltyPct > 0 && m.weaknessMeta.away.penaltyPct > 0 ? ' · ' : ''}${m.weaknessMeta.away.penaltyPct > 0 ? `${esc(m.away.code)} -${m.weaknessMeta.away.penaltyPct}%` : ''}</span>`
                 : ''}
@@ -462,7 +488,7 @@
                     data-label="${esc(m.home.name)} Menang" data-odds="${m.odds.home}" data-prob="${hProb}">
                     <span class="p-name">Home</span>
                     <span class="p-pct tabular">${hProb}%</span>
-                    <span class="p-ref">Ref ${m.odds.home.toFixed(2)}</span>
+                    <span class="p-ref">Ref ${m.odds.home.toFixed(2)}${oddsMoveBadge(m.id, 'home')}</span>
                   </button>
 
                   ${m.hasDraw ? `
@@ -471,7 +497,7 @@
                       data-label="Seri (Draw)" data-odds="${m.odds.draw}" data-prob="${dProb}">
                       <span class="p-name">Seri</span>
                       <span class="p-pct tabular">${dProb}%</span>
-                      <span class="p-ref">Ref ${m.odds.draw.toFixed(2)}</span>
+                      <span class="p-ref">Ref ${m.odds.draw.toFixed(2)}${oddsMoveBadge(m.id, 'draw')}</span>
                     </button>
                   ` : ''}
 
@@ -480,7 +506,7 @@
                     data-label="${esc(m.away.name)} Menang" data-odds="${m.odds.away}" data-prob="${aProb}">
                     <span class="p-name">Away</span>
                     <span class="p-pct tabular">${aProb}%</span>
-                    <span class="p-ref">Ref ${m.odds.away.toFixed(2)}</span>
+                    <span class="p-ref">Ref ${m.odds.away.toFixed(2)}${oddsMoveBadge(m.id, 'away')}</span>
                   </button>
                 </div>
 
@@ -504,6 +530,7 @@
             <div class="ou-btts-row">
               ${m.breakdown.overUnder ? `<span class="insight-pill ${esc(m.breakdown.overUnder.level)}">${esc(m.breakdown.overUnder.verdict)} (${m.breakdown.overUnder.pct}%)</span>` : ''}
               ${m.breakdown.btts ? `<span class="insight-pill ${esc(m.breakdown.btts.level)}">${esc(m.breakdown.btts.verdict)} (${m.breakdown.btts.pct}%)</span>` : ''}
+              ${m.marketOverUnder !== null && m.marketOverUnder !== undefined ? `<span class="insight-pill">Line Pasar O/U: ${esc(m.marketOverUnder)}${m.marketOverOdds ? ` (@${Number(m.marketOverOdds).toFixed(2)})` : ''}</span>` : ''}
             </div>
           ` : ''}
 
@@ -1475,6 +1502,7 @@
       items: state.slip.map((i) => ({
         match: i.matchName,
         selection: i.label,
+        code: i.type || 'CUSTOM',
         odds: Number(i.odds),
         probPct: i.probPct,
       })),
@@ -1776,6 +1804,40 @@
       <div class="stat-card"><div class="kpi-val accent-rose">${losses}</div><div class="kpi-lbl">Meleset</div></div>
       <div class="stat-card"><div class="kpi-val accent-amber">${pending} / ${avgConf}%</div><div class="kpi-lbl">Pending / Avg Conf.</div></div>
     `;
+
+    // Statistik Win Rate per jenis pilihan (M1, 1X, X2, 1X & TO 1.5, TO 2.5, BTTS Ya, dll.)
+    const marketStatsEl = document.getElementById('marketStatsGrid');
+    if (marketStatsEl) {
+      const buckets = {};
+      finished.forEach((h) => {
+        const won = h.status === 'WIN';
+        (h.items || []).forEach((it) => {
+          const rawCode = it.code || (String(it.selection || '').includes('—') ? String(it.selection).split('—')[0].trim() : 'Lainnya');
+          if (!buckets[rawCode]) buckets[rawCode] = { code: rawCode, total: 0, wins: 0 };
+          buckets[rawCode].total++;
+          if (won) buckets[rawCode].wins++;
+        });
+      });
+      const rows = Object.values(buckets).sort((a, b) => (b.wins / b.total) - (a.wins / a.total) || b.total - a.total);
+      if (rows.length === 0) {
+        marketStatsEl.innerHTML = `<div class="muted-text small" style="grid-column:1 / -1">Tandai minimal 1 slip sebagai <strong>Benar</strong> atau <strong>Meleset</strong> untuk melihat akurasi tiap jenis pilihan (M1, 1X, TO 2.5, BTTS, dll.).</div>`;
+      } else {
+        marketStatsEl.innerHTML = rows.map((r) => {
+          const pct = Math.round((r.wins / r.total) * 100);
+          const col = pct >= 65 ? '#10b981' : pct >= 50 ? '#2dd4bf' : '#f43f5e';
+          return `
+            <div class="market-stat-card">
+              <div class="market-stat-head">
+                <span>${esc(r.code)}</span>
+                <span class="tabular" style="color:${col}">${pct}%</span>
+              </div>
+              <div class="market-stat-bar"><div class="market-stat-fill" style="width:${pct}%;background:${col}"></div></div>
+              <div class="muted-text small">${r.wins} benar dari ${r.total} laga</div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
 
     drawAccuracyChart();
 
@@ -2370,23 +2432,51 @@
 
   function startLiveAutoRefresh() {
     stopLiveAutoRefresh();
+    // Auto-refresh setiap 30 detik agar skor & odds bergerak real-time saat tab dibuka
     state.liveTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadLiveMatches(false, true);
       }
-    }, 60000);
+    }, 30000);
+  }
+
+  function trackOddsMovements(newMatches) {
+    const moves = {};
+    const nextSnap = {};
+    newMatches.forEach((m) => {
+      const prev = state.oddsSnapshot[m.id];
+      const cur = {
+        home: Number(m.odds?.home) || 0,
+        draw: Number(m.odds?.draw) || 0,
+        away: Number(m.odds?.away) || 0,
+      };
+      if (prev) {
+        const diff = {};
+        ['home', 'draw', 'away'].forEach((k) => {
+          if (prev[k] > 0 && cur[k] > 0 && Math.abs(cur[k] - prev[k]) >= 0.02) {
+            diff[k] = cur[k] > prev[k] ? 'up' : 'down';
+          }
+        });
+        if (Object.keys(diff).length) moves[m.id] = diff;
+      }
+      nextSnap[m.id] = cur;
+    });
+    state.oddsMoves = moves;
+    state.oddsSnapshot = nextSnap;
+    saveJSON(STORAGE_KEYS.oddsSnap, nextSnap);
   }
 
   async function loadLiveMatches(force = false, silent = false) {
     if (state.isFetchingLive || typeof window.JackLive === 'undefined') return;
     state.isFetchingLive = true;
     if (!silent) {
-      updateLiveStatusUI('loading', '<strong>Mode Real-Time</strong> — Mengambil jadwal & skor live (ESPN)...');
+      updateLiveStatusUI('loading', '<strong>Mode Real-Time</strong> — Mengambil jadwal, skor & odds live...');
     }
 
     try {
       const res = await window.JackLive.fetchRealTimeMatches(force);
       state.liveMatches = res.matches || [];
+      trackOddsMovements(state.liveMatches);
       state.liveUpdatedWib = res.updatedWib;
       state.liveOrigin = res.source;
       state.matches = [...state.customMatches, ...state.liveMatches];
@@ -2394,9 +2484,11 @@
       if (state.liveMatches.length > 0) {
         const liveCnt = state.liveMatches.filter((m) => m.status === 'LIVE').length;
         const upcomingCnt = state.liveMatches.filter((m) => m.status === 'TODAY' || m.status === 'TOMORROW').length;
+        const oddsCnt = state.liveMatches.filter((m) => m.hasMarketOdds).length;
+        const movedCnt = Object.keys(state.oddsMoves).length;
         updateLiveStatusUI(
           'live',
-          `<strong>LIVE REAL-TIME</strong> — <strong>${liveCnt}</strong> sedang berlangsung & <strong>${upcomingCnt}</strong> akan bertanding${res.standingsLeaguesOk ? ` • Klasemen ${res.standingsLeaguesOk} liga` : ''} • Update ${esc(res.updatedWib)} (Dixon-Coles)`
+          `<strong>LIVE REAL-TIME</strong> — <strong>${liveCnt}</strong> live • <strong>${upcomingCnt}</strong> akan main • <strong>${oddsCnt}</strong> odds pasar${movedCnt ? ` • <strong>${movedCnt}</strong> odds berubah` : ''} • ${esc(res.updatedWib)} (auto 30 dtk)`
         );
         if (!silent) toast(`Real-time diperbarui: ${state.liveMatches.length} laga (${liveCnt} LIVE)`);
         startLiveAutoRefresh();

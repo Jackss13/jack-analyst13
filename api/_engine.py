@@ -17,9 +17,9 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-CACHE_TTL_SECONDS = 60
+CACHE_TTL_SECONDS = 25
 STANDINGS_TTL_SECONDS = 900  # Klasemen diperbarui tiap 15 menit
-SUMMARY_TTL_SECONDS = 120    # Summary H2H/cedera/statistik tiap 2 menit
+SUMMARY_TTL_SECONDS = 90     # Summary H2H/cedera/statistik/odds tiap 90 detik
 
 LEAGUE_FEEDS = [
     {"sport": "football", "league": "Premier League", "country": "Inggris", "path": "soccer/eng.1", "hasDraw": True},
@@ -379,11 +379,25 @@ def fetch_event_summary(path: str, event_id: str) -> dict:
     picks = raw.get("pickcenter", [])
     if isinstance(picks, list) and picks:
         p0 = picks[0]
+        def _am_to_dec(val):
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                return None
+            if num == 0:
+                return None
+            return round(1 + num / 100, 2) if num > 0 else round(1 + 100 / abs(num), 2)
+
         market = {
             "provider": p0.get("provider", {}).get("name") or "ESPN Consensus",
             "overUnder": p0.get("overUnder"),
+            "overOdds": _am_to_dec(p0.get("overOdds")),
+            "underOdds": _am_to_dec(p0.get("underOdds")),
             "details": p0.get("details"),
             "spread": p0.get("spread"),
+            "homeOdds": _am_to_dec((p0.get("homeTeamOdds") or {}).get("moneyLine")),
+            "awayOdds": _am_to_dec((p0.get("awayTeamOdds") or {}).get("moneyLine")),
+            "drawOdds": _am_to_dec((p0.get("drawOdds") or {}).get("moneyLine")),
         }
 
     # Ekstrak Cedera, Akumulasi Kartu / Skorsing, & Pemain Absen nyata

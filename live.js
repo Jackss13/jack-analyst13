@@ -139,13 +139,17 @@ const JackLive = (() => {
     const hForm = parseFormString(homeComp.form);
     const aForm = parseFormString(awayComp.form);
 
-    // Ambil odds asli ESPN jika tersedia (biasanya ada untuk liga besar & NBA)
+    // Ambil odds asli ESPN real-time jika tersedia (Moneyline + Over/Under + Provider)
     const rawOdds = comp.odds?.[0] || null;
     let hasMarketOdds = false;
     let oHome = null;
     let oDraw = null;
     let oAway = null;
     let marketProvider = '';
+    let marketOverUnder = null;
+    let marketOverOdds = null;
+    let marketUnderOdds = null;
+    let marketDetails = '';
 
     if (rawOdds) {
       const mlH = americanToDecimal(rawOdds.homeTeamOdds?.moneyLine);
@@ -156,8 +160,14 @@ const JackLive = (() => {
         oAway = mlA;
         oDraw = mlD;
         hasMarketOdds = true;
-        marketProvider = rawOdds.provider?.name || 'Referensi ESPN';
+        marketProvider = rawOdds.provider?.name || 'ESPN Live Odds';
       }
+      if (rawOdds.overUnder !== undefined && rawOdds.overUnder !== null) {
+        marketOverUnder = Number(rawOdds.overUnder);
+      }
+      marketOverOdds = americanToDecimal(rawOdds.overOdds);
+      marketUnderOdds = americanToDecimal(rawOdds.underOdds);
+      marketDetails = rawOdds.details || '';
     }
 
     // Model Attack-Defense asli (Maher / Dixon-Coles) dari data klasemen GF/GA liga jika tersedia
@@ -344,6 +354,12 @@ const JackLive = (() => {
       score,
       isLiveFeed: true,
       hasMarketOdds,
+      marketProvider: marketProvider || '',
+      marketOverUnder,
+      marketOverOdds,
+      marketUnderOdds,
+      marketDetails,
+      oddsSourceLabel: hasMarketOdds ? `LIVE ODDS · ${marketProvider}` : 'FAIR MODEL',
       modelBasis,
       eventId: String(ev.id),
       leaguePath: meta.path,
