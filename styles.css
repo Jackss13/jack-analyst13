@@ -341,6 +341,59 @@ a { color: inherit; text-decoration: none; }
   border-radius: 4px;
   margin-right: 3px;
 }
+.weakness-badge {
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  padding: 1px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.weakness-panel {
+  background: rgba(9, 13, 18, 0.62);
+  border-color: rgba(245, 158, 11, 0.25);
+}
+.weakness-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.weakness-team-box {
+  background: rgba(23, 33, 44, 0.72);
+  border: 1px solid var(--border);
+  border-top: 3px solid #10b981;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.weakness-team-box.away { border-top-color: #2dd4bf; }
+.weakness-team-title { font-size: 0.84rem; font-weight: 800; margin-bottom: 8px; }
+.weakness-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.weakness-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.weakness-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+.weakness-checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+@media (max-width: 680px) {
+  .weakness-grid { grid-template-columns: 1fr; }
+}
 .disclaimer-link {
   background: transparent;
   border: none;

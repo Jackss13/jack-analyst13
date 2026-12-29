@@ -29,6 +29,7 @@ LEAGUE_FEEDS = [
     {"sport": "football", "league": "Liga 1 Indonesia", "country": "Indonesia", "path": "soccer/idn.1", "hasDraw": True},
     {"sport": "football", "league": "A-League Men", "country": "Australia", "path": "soccer/aus.1", "hasDraw": True},
     {"sport": "football", "league": "Egyptian Premier League", "country": "Mesir", "path": "soccer/egy.1", "hasDraw": True},
+    {"sport": "football", "league": "Saudi Pro League", "country": "Arab Saudi", "path": "soccer/ksa.1", "hasDraw": True},
     {"sport": "football", "league": "Champions League", "country": "Eropa", "path": "soccer/uefa.champions", "hasDraw": True},
     {"sport": "football", "league": "Europa League", "country": "Eropa", "path": "soccer/uefa.europa", "hasDraw": True},
     {"sport": "basketball", "league": "NBA", "country": "AS", "path": "basketball/nba", "hasDraw": False},
@@ -227,40 +228,135 @@ def fetch_event_summary(path: str, event_id: str) -> dict:
             "spread": p0.get("spread"),
         }
 
+    # Ekstrak Cedera, Akumulasi Kartu / Skorsing, & Pemain Absen nyata
     injuries = []
+    header_comps = (raw.get("header", {}).get("competitions") or [{}])[0].get("competitors") or []
+    home_team_id = ""
+    away_team_id = ""
+    home_team_name = ""
+    away_team_name = ""
+    for hc in header_comps:
+        side = hc.get("homeAway")
+        t_obj = hc.get("team", {})
+        if side == "home":
+            home_team_id = str(t_obj.get("id", ""))
+            home_team_name = t_obj.get("shortDisplayName") or t_obj.get("displayName") or ""
+        elif side == "away":
+            away_team_id = str(t_obj.get("id", ""))
+            away_team_name = t_obj.get("shortDisplayName") or t_obj.get("displayName") or ""
+
+    def _classify_absence(status_txt: str, type_txt: str, comment_txt: str) -> str:
+        blob = f"{status_txt} {type_txt} {comment_txt}".lower()
+        if any(k in blob for k in ("suspend", "suspension", "red card", "yellow card", "card", "ban", "skors", "akumulasi")):
+            return "suspension"
+        if any(k in blob for k in ("questionable", "doubt", "day-to-day", "probable", "gtd", "50/50")):
+            return "doubtful"
+        return "injury"
+
+    weakness = {
+        "home": {"injuries": 0, "suspensions": 0, "doubtful": 0, "yellowCards": 0, "redCards": 0, "restDays": None},
+        "away": {"injuries": 0, "suspensions": 0, "doubtful": 0, "yellowCards": 0, "redCards": 0, "restDays": None},
+    }
+
     for grp in raw.get("injuries", [])[:2]:
-        team_name = grp.get("team", {}).get("shortDisplayName") or grp.get("team", {}).get("displayName") or ""
+        team_obj = grp.get("team", {})
+        tid = str(team_obj.get("id", ""))
+        team_name = team_obj.get("shortDisplayName") or team_obj.get("displayName") or ""
+        side = "home" if (tid and tid == home_team_id) else ("away" if (tid and tid == away_team_id) else "")
+        if not side and team_name:
+            if home_team_name and team_name.lower() == home_team_name.lower():
+                side = "home"
+            elif away_team_name and team_name.lower() == away_team_name.lower():
+                side = "away"
+
         players = []
-        for inj in grp.get("injuries", [])[:5]:
+        for inj in grp.get("injuries", [])[:8]:
             ath = inj.get("athlete", {})
+            st = inj.get("status") or ""
+            tp = (inj.get("type") or {}).get("description") or ""
+            cm = (inj.get("details") or {}).get("type") or inj.get("shortComment") or inj.get("longComment") or ""
+            cat = _classify_absence(st, tp, cm)
+            if side in weakness:
+                if cat == "suspension":
+                    weakness[side]["suspensions"] += 1
+                elif cat == "doubtful":
+                    weakness[side]["doubtful"] += 1
+                else:
+                    weakness[side]["injuries"] += 1
             players.append({
                 "name": ath.get("shortName") or ath.get("displayName") or "",
-                "status": inj.get("status") or "",
-                "type": inj.get("type", {}).get("description") or "",
+                "status": st,
+                "type": tp,
+                "comment": str(cm)[:80],
+                "category": cat,
             })
         if players:
-            injuries.append({"team": team_name, "players": players})
+            injuries.append({"team": team_name, "side": side, "players": players})
 
+    # Ekstrak hari istirahat (fatigue / jadwal padat) dari lastFiveGames bila tersedia
+    event_date_str = ((raw.get("header", {}).get("competitions") or [{}])[0].get("date") or "")[:10]
+    event_dt = None
+    if event_date_str:
+        try:
+            event_dt = dt.date.fromisoformat(event_date_str)
+        except ValueError:
+            event_dt = None
+
+    for lfg in raw.get("lastFiveGames", [])[:2]:
+        tid = str(lfg.get("team", {}).get("id", ""))
+        side = "home" if (tid and tid == home_team_id) else ("away" if (tid and tid == away_team_id) else "")
+        if not side or not event_dt:
+            continue
+        evs = lfg.get("events", [])
+        best_gap = None
+        for ev in evs:
+            dstr = (ev.get("gameDate") or "")[:10]
+            if not dstr:
+                continue
+            try:
+                ed = dt.date.fromisoformat(dstr)
+            except ValueError:
+                continue
+            gap = (event_dt - ed).days
+            if 0 < gap <= 30 and (best_gap is None or gap < best_gap):
+                best_gap = gap
+        if best_gap is not None:
+            weakness[side]["restDays"] = best_gap
+
+    # Ekstrak statistik boxscore & kartu kuning/merah live
     box_stats = []
     box_teams = raw.get("boxscore", {}).get("teams", [])
     if isinstance(box_teams, list) and len(box_teams) == 2:
-        t0, t1 = box_teams[0], box_teams[1]
-        s0 = {x.get("name"): x.get("displayValue") for x in t0.get("statistics", []) if x.get("name")}
-        s1 = {x.get("name"): x.get("displayValue") for x in t1.get("statistics", []) if x.get("name")}
+        # Pastikan mapping home/away benar dari atribut homeAway bila ada
+        home_box = next((t for t in box_teams if t.get("homeAway") == "home"), box_teams[1])
+        away_box = next((t for t in box_teams if t.get("homeAway") == "away"), box_teams[0])
+        sh = {x.get("name"): x.get("displayValue") for x in home_box.get("statistics", []) if x.get("name")}
+        sa = {x.get("name"): x.get("displayValue") for x in away_box.get("statistics", []) if x.get("name")}
+
+        for side_key, smap in (("home", sh), ("away", sa)):
+            for ck, wk in (("yellowCards", "yellowCards"), ("redCards", "redCards")):
+                if ck in smap:
+                    try:
+                        weakness[side_key][wk] = int(float(str(smap[ck]).strip()))
+                    except ValueError:
+                        pass
+
         keys_of_interest = [
             ("possessionPct", "Penguasaan Bola %"),
             ("totalShots", "Total Tembakan"),
             ("shotsOnTarget", "Tembakan Tepat Sasaran"),
             ("wonCorners", "Tendangan Sudut"),
             ("foulsCommitted", "Pelanggaran"),
+            ("yellowCards", "Kartu Kuning"),
+            ("redCards", "Kartu Merah"),
             ("fieldGoalPct", "FG %"),
             ("threePointFieldGoalPct", "3PT %"),
             ("rebounds", "Rebound"),
             ("turnovers", "Turnover"),
         ]
         for k, label in keys_of_interest:
-            if k in s0 and k in s1:
-                box_stats.append({"label": label, "away": s0[k], "home": s1[k]})
+            if k in sh and k in sa:
+                box_stats.append({"label": label, "away": sa[k], "home": sh[k]})
 
     result = {
         "ok": True,
@@ -269,6 +365,7 @@ def fetch_event_summary(path: str, event_id: str) -> dict:
         "market": market,
         "injuries": injuries,
         "boxStats": box_stats,
+        "weakness": weakness,
     }
     with _cache_lock:
         _summary_cache[cache_key] = {"ts": now, "data": result}

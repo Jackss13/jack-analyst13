@@ -17,6 +17,7 @@ const JackLive = (() => {
     { sport: 'football', league: 'Liga 1 Indonesia', country: 'Indonesia', path: 'soccer/idn.1', hasDraw: true },
     { sport: 'football', league: 'A-League Men', country: 'Australia', path: 'soccer/aus.1', hasDraw: true },
     { sport: 'football', league: 'Egyptian Premier League', country: 'Mesir', path: 'soccer/egy.1', hasDraw: true },
+    { sport: 'football', league: 'Saudi Pro League', country: 'Arab Saudi', path: 'soccer/ksa.1', hasDraw: true },
     { sport: 'football', league: 'Champions League', country: 'Eropa', path: 'soccer/uefa.champions', hasDraw: true },
     { sport: 'basketball', league: 'NBA', country: 'AS', path: 'basketball/nba', hasDraw: false },
     { sport: 'hockey', league: 'NHL', country: 'AS/Kanada', path: 'hockey/nhl', hasDraw: false },

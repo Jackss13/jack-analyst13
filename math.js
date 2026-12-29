@@ -584,10 +584,210 @@ const EdgeMath = (() => {
     };
   }
 
+  /**
+   * Menghitung dampak faktor pelemahan tim terhadap proyeksi xG / kekuatan:
+   * - Cedera pemain inti (injuries)
+   * - Skorsing / akumulasi kartu (suspensions)
+   * - Diragukan tampil (doubtful)
+   * - Kartu merah live (redCards)
+   * - Jadwal padat / kelelahan (restDays <= 3 atau fatigued)
+   * - Rotasi / krisis performa / isu ruang ganti (rotation, badForm)
+   */
+  function computeWeaknessAdjustment(factors = {}) {
+    const injuries = Math.max(0, Math.min(10, Number(factors.injuries) || 0));
+    const suspensions = Math.max(0, Math.min(10, Number(factors.suspensions) || 0));
+    const doubtful = Math.max(0, Math.min(10, Number(factors.doubtful) || 0));
+    const redCards = Math.max(0, Math.min(3, Number(factors.redCards) || 0));
+    const restDays = factors.restDays !== undefined && factors.restDays !== null && factors.restDays !== '' ? Number(factors.restDays) : null;
+    const fatigued = Boolean(factors.fatigued) || (restDays !== null && restDays <= 3);
+    const rotation = Boolean(factors.rotation);
+    const badForm = Boolean(factors.badForm);
+
+    let penaltyPct = 0;
+    const reasons = [];
+
+    if (injuries > 0) {
+      const p = Math.min(20, injuries * 5.0);
+      penaltyPct += p;
+      reasons.push(`${injuries} cedera (-${p.toFixed(0)}%)`);
+    }
+    if (suspensions > 0) {
+      const p = Math.min(22, suspensions * 6.5);
+      penaltyPct += p;
+      reasons.push(`${suspensions} skorsing/akumulasi kartu (-${p.toFixed(1).replace(/\.0$/, '')}%)`);
+    }
+    if (doubtful > 0) {
+      const p = Math.min(8, doubtful * 2.0);
+      penaltyPct += p;
+      reasons.push(`${doubtful} diragukan tampil (-${p.toFixed(0)}%)`);
+    }
+    if (redCards > 0) {
+      const p = Math.min(38, redCards * 20.0);
+      penaltyPct += p;
+      reasons.push(`${redCards} kartu merah live (-${p.toFixed(0)}%)`);
+    }
+    if (fatigued) {
+      const p = restDays !== null && restDays <= 2 ? 7.0 : 4.5;
+      penaltyPct += p;
+      reasons.push(restDays !== null ? `Jadwal padat (istirahat ${restDays} hr, -${p}%)` : `Kelelahan / jadwal padat (-${p}%)`);
+    }
+    if (rotation) {
+      penaltyPct += 6.0;
+      reasons.push('Rotasi skuad berat (-6%)');
+    }
+    if (badForm) {
+      penaltyPct += 5.0;
+      reasons.push('Momentum / ruang ganti buruk (-5%)');
+    }
+
+    // Batasi penalti maksimum agar model tetap realistis
+    penaltyPct = +Math.min(42, penaltyPct).toFixed(1);
+    const xgFactor = +(Math.max(0.58, 1 - penaltyPct / 100)).toFixed(3);
+    // Saat tim lemah (cedera bek/kiper/akumulasi kartu), kebobolan juga naik (boost untuk xG lawan)
+    const oppBoost = +(1 + Math.min(0.28, (penaltyPct / 100) * 0.45)).toFixed(3);
+
+    let level = 'solid';
+    let label = 'Skuad Fit';
+    if (penaltyPct >= 18) {
+      level = 'critical';
+      label = 'Krisis / Sangat Lemah';
+    } else if (penaltyPct >= 9) {
+      level = 'warn';
+      label = 'Melemah Signifikan';
+    } else if (penaltyPct > 0) {
+      level = 'mild';
+      label = 'Terganggu Ringan';
+    }
+
+    return { penaltyPct, xgFactor, oppBoost, level, label, reasons };
+  }
+
+  /**
+   * Menghitung ulang seluruh prediksi laga berdasarkan faktor pelemahan Home & Away.
+   */
+  function recalculateWithWeakness(match, homeFactors = {}, awayFactors = {}) {
+    const baseHomeXg = Number(match.baseHomeXg ?? match.home.xg) || 1.4;
+    const baseAwayXg = Number(match.baseAwayXg ?? match.away.xg) || 1.1;
+    const hw = computeWeaknessAdjustment(homeFactors);
+    const aw = computeWeaknessAdjustment(awayFactors);
+    const isBasket = match.sport === 'basketball';
+    const isHockey = match.sport === 'hockey';
+
+    const adjHomeXg = isBasket
+      ? +(Math.max(92, baseHomeXg * (1 - hw.penaltyPct / 260) * (1 + aw.penaltyPct / 500))).toFixed(1)
+      : +(Math.max(0.35, Math.min(isHockey ? 5.2 : 3.6, baseHomeXg * hw.xgFactor * aw.oppBoost))).toFixed(2);
+    const adjAwayXg = isBasket
+      ? +(Math.max(90, baseAwayXg * (1 - aw.penaltyPct / 260) * (1 + hw.penaltyPct / 500))).toFixed(1)
+      : +(Math.max(0.30, Math.min(isHockey ? 4.9 : 3.4, baseAwayXg * aw.xgFactor * hw.oppBoost))).toFixed(2);
+
+    const poisson = (match.sport === 'football' || isHockey)
+      ? analyzePoisson(adjHomeXg, adjAwayXg, isHockey ? 7 : 6)
+      : null;
+
+    let pHome;
+    let pDraw = 0;
+    let pAway;
+    if (poisson) {
+      pHome = poisson.probs.homePct;
+      pDraw = match.hasDraw ? poisson.probs.drawPct : 0;
+      pAway = poisson.probs.awayPct;
+    } else {
+      const gap = isBasket ? (adjHomeXg - adjAwayXg) / 14 : (adjHomeXg - adjAwayXg);
+      const rawH = 1 / (1 + Math.exp(-gap * 1.4));
+      pHome = +(rawH * 100).toFixed(1);
+      pAway = +(100 - pHome).toFixed(1);
+    }
+
+    const oHome = probToOdds(pHome / 100);
+    const oDraw = match.hasDraw ? probToOdds(pDraw / 100) : null;
+    const oAway = probToOdds(pAway / 100);
+
+    let selection = `${match.home.name} Menang (1)`;
+    let pickType = '1';
+    let pickProb = pHome;
+    let pickOdds = oHome;
+
+    if (pAway > pHome + 3) {
+      selection = `${match.away.name} Menang (2)`;
+      pickType = '2';
+      pickProb = pAway;
+      pickOdds = oAway;
+    } else if (match.hasDraw && pHome >= 38 && pHome < 55) {
+      selection = `${match.home.name} / Seri (1X)`;
+      pickType = '1X';
+      pickProb = +(pHome + pDraw).toFixed(1);
+      pickOdds = +(Math.max(1.18, probToOdds(pickProb / 100))).toFixed(2);
+    } else if (match.hasDraw && pAway >= 38 && pAway < 52 && pAway >= pHome) {
+      selection = `${match.away.name} / Seri (X2)`;
+      pickType = 'X2';
+      pickProb = +(pAway + pDraw).toFixed(1);
+      pickOdds = +(Math.max(1.18, probToOdds(pickProb / 100))).toFixed(2);
+    }
+
+    const confidence = Math.round(Math.max(52, Math.min(91, 44 + pickProb * 0.52)));
+    let risk = 'Pantau';
+    if (confidence >= 79) risk = 'Aman';
+    else if (confidence >= 70 && pickOdds >= 1.55) risk = 'Value';
+    else if (confidence < 63) risk = 'Berisiko';
+
+    const scoreRes = isBasket
+      ? { score: `${Math.round(adjHomeXg)} - ${Math.round(adjAwayXg)}`, altScores: [], reason: `Disesuaikan faktor kondisi skuad (${hw.penaltyPct}% vs ${aw.penaltyPct}%).` }
+      : pickRealisticScore(poisson, { pickType, pHome, pDraw, pAway, sport: match.sport });
+
+    const breakdown = buildMatchBreakdown({
+      homeName: match.home.name,
+      awayName: match.away.name,
+      sport: match.sport,
+      hasDraw: match.hasDraw,
+      homeRecord: match.home.record || '',
+      awayRecord: match.away.record || '',
+      homeXg: adjHomeXg,
+      awayXg: adjAwayXg,
+      pHome: Math.round(pHome),
+      pDraw: Math.round(pDraw),
+      pAway: Math.round(pAway),
+      poisson,
+      status: match.status,
+      score: match.score,
+    });
+
+    // Sisipkan catatan faktor pelemahan ke penjelasan tim menang/kalah
+    if (hw.reasons.length) {
+      breakdown.awayWin += ` Faktor pelemahan ${match.home.name}: ${hw.reasons.join(', ')}.`;
+    }
+    if (aw.reasons.length) {
+      breakdown.homeWin += ` Faktor pelemahan ${match.away.name}: ${aw.reasons.join(', ')}.`;
+    }
+
+    return {
+      homeXg: adjHomeXg,
+      awayXg: adjAwayXg,
+      homeWeakness: hw,
+      awayWeakness: aw,
+      probs: { homePct: +pHome.toFixed(1), drawPct: +pDraw.toFixed(1), awayPct: +pAway.toFixed(1) },
+      odds: { home: oHome, draw: oDraw, away: oAway },
+      pick: {
+        selection,
+        type: pickType,
+        odds: pickOdds,
+        probPct: Math.round(pickProb),
+        confidence,
+        risk,
+        predictedScore: match.status === 'LIVE' || match.status === 'FINISHED' ? match.score : scoreRes.score,
+        scoreAlternatives: scoreRes.altScores,
+        scoreRationale: scoreRes.reason,
+      },
+      poisson,
+      breakdown,
+    };
+  }
+
   return {
     poissonPMF,
     analyzePoisson,
     estimateAttackDefenseXg,
+    computeWeaknessAdjustment,
+    recalculateWithWeakness,
     pickRealisticScore,
     buildMatchBreakdown,
     probToOdds,

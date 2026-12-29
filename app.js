@@ -11,6 +11,7 @@
     favorites: 'edgescout_favs_v1',
     slip: 'edgescout_slip_v1',
     dataSource: 'jack_data_source_v1',
+    weakness: 'jack_weakness_overrides_v1',
   };
 
   const SPORT_EMOJI = {
@@ -27,12 +28,24 @@
   const initialCleanHistory = loadJSON(STORAGE_KEYS.history, []).filter((h) => !h.isDemo);
   saveJSON(STORAGE_KEYS.history, initialCleanHistory);
 
+  function loadJSONObj(key, fallback = {}) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return { ...fallback };
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { ...fallback };
+    } catch {
+      return { ...fallback };
+    }
+  }
+
   const state = {
     matches: [...initialCustom],
     customMatches: initialCustom,
     history: initialCleanHistory,
     favorites: loadJSON(STORAGE_KEYS.favorites, []),
     slip: loadJSON(STORAGE_KEYS.slip, []),
+    weaknessOverrides: loadJSONObj(STORAGE_KEYS.weakness, {}),
     dataSource: 'live',
     liveMatches: [],
     liveUpdatedWib: '',
@@ -412,6 +425,9 @@
               <span class="league-tag">${SPORT_EMOJI[m.sport]} ${esc(m.league)}</span>
               <span class="status-badge ${statusCls}">${statusText}</span>
               ${m.modelBasis ? `<span class="model-basis-tag">${esc(m.modelBasis)}</span>` : (m.isLiveFeed ? `<span class="live-feed-tag">REAL-TIME</span>` : '')}
+              ${m.weaknessMeta && (m.weaknessMeta.home.penaltyPct > 0 || m.weaknessMeta.away.penaltyPct > 0)
+                ? `<span class="weakness-badge" title="Prediksi sudah disesuaikan faktor cedera / kartu / kelelahan">⚠ ${m.weaknessMeta.home.penaltyPct > 0 ? `${esc(m.home.code)} -${m.weaknessMeta.home.penaltyPct}%` : ''}${m.weaknessMeta.home.penaltyPct > 0 && m.weaknessMeta.away.penaltyPct > 0 ? ' · ' : ''}${m.weaknessMeta.away.penaltyPct > 0 ? `${esc(m.away.code)} -${m.weaknessMeta.away.penaltyPct}%` : ''}</span>`
+                : ''}
               ${m.score ? `<span class="live-score-pill">Skor ${esc(m.score)}</span>` : ''}
             </div>
             <div class="flex-row gap-6">
@@ -786,6 +802,59 @@
         ${statBarsHtml}
       </div>
 
+      <div class="panel-card mt-12 weakness-panel" id="weaknessPanel">
+        <div class="flex-between mb-10" style="flex-wrap:wrap;gap:8px">
+          <div>
+            <h4 class="card-title mb-0">Faktor Pelemahan Tim (Cedera, Kartu, Kelelahan)</h4>
+            <div class="muted-text small">Ubah angka/opsi sesuai berita terbaru untuk menghitung ulang xG, peluang, skor, Over 2.5 & BTTS secara otomatis.</div>
+          </div>
+          <span class="insight-pill ${m.weaknessMeta ? 'strong' : 'neutral'}" id="weaknessStatusTag">
+            ${m.weaknessMeta ? `Aktif (${m.weaknessMeta.source === 'auto' ? 'Auto ESPN' : 'Kustom Analis'})` : 'Default (Skuad Fit)'}
+          </span>
+        </div>
+        ${(() => {
+          const ov = state.weaknessOverrides[m.id] || { home: {}, away: {} };
+          const h = ov.home || {};
+          const a = ov.away || {};
+          return `
+            <div class="weakness-grid">
+              <div class="weakness-team-box">
+                <div class="weakness-team-title">${esc(m.home.name)} <span class="muted-text small">(Home)</span></div>
+                <div class="weakness-fields">
+                  <label>Cedera Inti <input type="number" min="0" max="8" value="${Number(h.injuries) || 0}" id="wkHInj" class="form-control form-control-sm" /></label>
+                  <label>Skors / Akum. Kartu <input type="number" min="0" max="6" value="${Number(h.suspensions) || 0}" id="wkHSus" class="form-control form-control-sm" /></label>
+                  <label>Diragukan Tampil <input type="number" min="0" max="6" value="${Number(h.doubtful) || 0}" id="wkHDbt" class="form-control form-control-sm" /></label>
+                  <label>Kartu Merah Live <input type="number" min="0" max="3" value="${Number(h.redCards) || 0}" id="wkHRed" class="form-control form-control-sm" /></label>
+                </div>
+                <div class="weakness-checks">
+                  <label><input type="checkbox" id="wkHFat" ${h.fatigued ? 'checked' : ''} /> Jadwal padat / lelah</label>
+                  <label><input type="checkbox" id="wkHRot" ${h.rotation ? 'checked' : ''} /> Rotasi skuad</label>
+                  <label><input type="checkbox" id="wkHBad" ${h.badForm ? 'checked' : ''} /> Krisis / form turun</label>
+                </div>
+              </div>
+              <div class="weakness-team-box away">
+                <div class="weakness-team-title">${esc(m.away.name)} <span class="muted-text small">(Away)</span></div>
+                <div class="weakness-fields">
+                  <label>Cedera Inti <input type="number" min="0" max="8" value="${Number(a.injuries) || 0}" id="wkAInj" class="form-control form-control-sm" /></label>
+                  <label>Skors / Akum. Kartu <input type="number" min="0" max="6" value="${Number(a.suspensions) || 0}" id="wkASus" class="form-control form-control-sm" /></label>
+                  <label>Diragukan Tampil <input type="number" min="0" max="6" value="${Number(a.doubtful) || 0}" id="wkADbt" class="form-control form-control-sm" /></label>
+                  <label>Kartu Merah Live <input type="number" min="0" max="3" value="${Number(a.redCards) || 0}" id="wkARed" class="form-control form-control-sm" /></label>
+                </div>
+                <div class="weakness-checks">
+                  <label><input type="checkbox" id="wkAFat" ${a.fatigued ? 'checked' : ''} /> Jadwal padat / lelah</label>
+                  <label><input type="checkbox" id="wkARot" ${a.rotation ? 'checked' : ''} /> Rotasi skuad</label>
+                  <label><input type="checkbox" id="wkABad" ${a.badForm ? 'checked' : ''} /> Krisis / form turun</label>
+                </div>
+              </div>
+            </div>
+            <div class="flex-row gap-8 mt-12" style="flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" id="btnApplyWeakness">Terapkan & Hitung Ulang Prediksi</button>
+              <button class="btn btn-danger-ghost btn-sm" id="btnResetWeakness">Reset Kondisi Skuad</button>
+            </div>
+          `;
+        })()}
+      </div>
+
       <div id="liveDeepSummarySlot">
         ${m.eventId ? `<div class="panel-card mt-12 muted-text small" style="background:rgba(9,13,18,0.55)">⟳ Memuat data mendalam live (H2H, cedera, prediksi ESPN, & statistik boxscore)...</div>` : ''}
       </div>
@@ -844,6 +913,50 @@
       });
     }
 
+    const applyWkBtn = document.getElementById('btnApplyWeakness');
+    if (applyWkBtn) {
+      applyWkBtn.addEventListener('click', () => {
+        const homeF = {
+          injuries: Number(document.getElementById('wkHInj').value) || 0,
+          suspensions: Number(document.getElementById('wkHSus').value) || 0,
+          doubtful: Number(document.getElementById('wkHDbt').value) || 0,
+          redCards: Number(document.getElementById('wkHRed').value) || 0,
+          fatigued: document.getElementById('wkHFat').checked,
+          rotation: document.getElementById('wkHRot').checked,
+          badForm: document.getElementById('wkHBad').checked,
+        };
+        const awayF = {
+          injuries: Number(document.getElementById('wkAInj').value) || 0,
+          suspensions: Number(document.getElementById('wkASus').value) || 0,
+          doubtful: Number(document.getElementById('wkADbt').value) || 0,
+          redCards: Number(document.getElementById('wkARed').value) || 0,
+          fatigued: document.getElementById('wkAFat').checked,
+          rotation: document.getElementById('wkARot').checked,
+          badForm: document.getElementById('wkABad').checked,
+        };
+        state.weaknessOverrides[m.id] = { home: homeF, away: awayF, source: 'manual' };
+        saveJSON(STORAGE_KEYS.weakness, state.weaknessOverrides);
+        applySavedWeaknessToMatch(m);
+        renderAll();
+        openMatchDetail(m.id);
+        toast('Prediksi dihitung ulang dengan faktor pelemahan!');
+      });
+    }
+
+    const resetWkBtn = document.getElementById('btnResetWeakness');
+    if (resetWkBtn) {
+      resetWkBtn.addEventListener('click', () => {
+        delete state.weaknessOverrides[m.id];
+        saveJSON(STORAGE_KEYS.weakness, state.weaknessOverrides);
+        if (m.baseHomeXg !== undefined) m.home.xg = m.baseHomeXg;
+        if (m.baseAwayXg !== undefined) m.away.xg = m.baseAwayXg;
+        delete m.weaknessMeta;
+        loadLiveMatches(false, true);
+        openMatchDetail(m.id);
+        toast('Faktor pelemahan direset');
+      });
+    }
+
     document.getElementById('detailModal').classList.remove('hidden');
 
     // Muat data mendalam real-time dari /api/summary (H2H, Cedera, Predictor ESPN, Boxscore)
@@ -897,17 +1010,45 @@
         if (sum.injuries && sum.injuries.length) {
           parts.push(`
             <div class="panel-card mt-12" style="background:rgba(9,13,18,0.6)">
-              <h4 class="card-title">Laporan Pemain Cedera / Absen</h4>
+              <h4 class="card-title">Laporan Pemain Cedera, Skorsing & Akumulasi Kartu</h4>
               <div class="breakdown-grid">
                 ${sum.injuries.map((grp) => `
                   <div class="breakdown-card away">
                     <div class="breakdown-head"><span>${esc(grp.team)}</span><span class="breakdown-pct">${grp.players.length}</span></div>
-                    <p>${grp.players.map((p) => `<strong>${esc(p.name)}</strong> (${esc(p.status || p.type || 'Absen')})`).join(' • ')}</p>
+                    <p>${grp.players.map((p) => {
+                      const tag = p.category === 'suspension' ? '🟥 Skors/Kartu' : p.category === 'doubtful' ? '🟨 Diragukan' : '🏥 Cedera';
+                      const extra = p.comment ? ` — ${esc(p.comment)}` : '';
+                      return `<strong>${esc(p.name)}</strong> [${tag}: ${esc(p.status || p.type || 'Absen')}${extra}]`;
+                    }).join(' • ')}</p>
                   </div>
                 `).join('')}
               </div>
             </div>
           `);
+        }
+        // Tawarkan tombol auto-apply jika ESPN mendeteksi cedera/skorsing/kartu merah/jadwal padat
+        if (sum.weakness) {
+          const wh = sum.weakness.home || {};
+          const wa = sum.weakness.away || {};
+          const hasAny = (wh.injuries || wh.suspensions || wh.doubtful || wh.redCards || (wh.restDays && wh.restDays <= 3) ||
+            wa.injuries || wa.suspensions || wa.doubtful || wa.redCards || (wa.restDays && wa.restDays <= 3));
+          if (hasAny) {
+            parts.unshift(`
+              <div class="panel-card mt-12" style="background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.35)">
+                <div class="flex-between" style="flex-wrap:wrap;gap:8px">
+                  <div>
+                    <strong style="color:#fcd34d;font-size:0.86rem">⚠ Faktor Pelemahan Terdeteksi Otomatis dari ESPN</strong>
+                    <div class="muted-text small">
+                      ${esc(m.home.name)}: ${wh.injuries || 0} cedera, ${wh.suspensions || 0} skors/kartu, ${wh.redCards || 0} merah${wh.restDays ? `, istirahat ${wh.restDays} hr` : ''}
+                      &nbsp;|&nbsp;
+                      ${esc(m.away.name)}: ${wa.injuries || 0} cedera, ${wa.suspensions || 0} skors/kartu, ${wa.redCards || 0} merah${wa.restDays ? `, istirahat ${wa.restDays} hr` : ''}
+                    </div>
+                  </div>
+                  <button class="btn btn-primary btn-sm" id="btnAutoApplyEspnWeakness">Masukkan ke Kalkulasi</button>
+                </div>
+              </div>
+            `);
+          }
         }
         if (sum.h2h && sum.h2h.length) {
           parts.push(`
@@ -926,6 +1067,37 @@
           `);
         }
         slot.innerHTML = parts.join('');
+        const autoBtn = document.getElementById('btnAutoApplyEspnWeakness');
+        if (autoBtn && sum.weakness) {
+          autoBtn.addEventListener('click', () => {
+            const wh = sum.weakness.home || {};
+            const wa = sum.weakness.away || {};
+            state.weaknessOverrides[m.id] = {
+              home: {
+                injuries: wh.injuries || 0,
+                suspensions: wh.suspensions || 0,
+                doubtful: wh.doubtful || 0,
+                redCards: wh.redCards || 0,
+                restDays: wh.restDays ?? null,
+                fatigued: wh.restDays !== null && wh.restDays !== undefined && wh.restDays <= 3,
+              },
+              away: {
+                injuries: wa.injuries || 0,
+                suspensions: wa.suspensions || 0,
+                doubtful: wa.doubtful || 0,
+                redCards: wa.redCards || 0,
+                restDays: wa.restDays ?? null,
+                fatigued: wa.restDays !== null && wa.restDays !== undefined && wa.restDays <= 3,
+              },
+              source: 'auto',
+            };
+            saveJSON(STORAGE_KEYS.weakness, state.weaknessOverrides);
+            applySavedWeaknessToMatch(m);
+            renderAll();
+            openMatchDetail(m.id);
+            toast('Faktor cedera/kartu/kelelahan ESPN diterapkan ke prediksi!');
+          });
+        }
       });
     }
   }
@@ -1078,6 +1250,12 @@
     lines.push(`🔵 *Kenapa ${m.away.name} Menang:* ${bd.awayWin}`);
     if (bd.overUnder) lines.push(`⚽ *${bd.overUnder.verdict} (${bd.overUnder.pct}%):* ${bd.overUnder.reason}`);
     if (bd.btts) lines.push(`🎯 *${bd.btts.verdict} (${bd.btts.pct}%):* ${bd.btts.reason}`);
+    if (m.weaknessMeta && (m.weaknessMeta.home.reasons.length || m.weaknessMeta.away.reasons.length)) {
+      lines.push(``);
+      lines.push(`⚠️ *Faktor Pelemahan Skuad:*`);
+      if (m.weaknessMeta.home.reasons.length) lines.push(`• ${m.home.name}: ${m.weaknessMeta.home.reasons.join(', ')}`);
+      if (m.weaknessMeta.away.reasons.length) lines.push(`• ${m.away.name}: ${m.weaknessMeta.away.reasons.join(', ')}`);
+    }
     lines.push(``);
     lines.push(`_Catatan: Murni analisis statistik & edukasi, bukan ajakan taruhan uang asli._`);
     return lines.join('\n');
@@ -2082,7 +2260,40 @@
     }
   }
 
+  function applySavedWeaknessToMatch(m) {
+    if (!m || !window.EdgeMath?.recalculateWithWeakness) return m;
+    const ov = state.weaknessOverrides[m.id];
+    if (!ov) return m;
+    if (m.baseHomeXg === undefined) m.baseHomeXg = m.home.xg;
+    if (m.baseAwayXg === undefined) m.baseAwayXg = m.away.xg;
+    const res = EdgeMath.recalculateWithWeakness(m, ov.home || {}, ov.away || {});
+    m.home.xg = res.homeXg;
+    m.away.xg = res.awayXg;
+    m.odds = res.odds;
+    m.pick = res.pick;
+    m.breakdown = res.breakdown;
+    m.weaknessMeta = {
+      home: res.homeWeakness,
+      away: res.awayWeakness,
+      source: ov.source || 'manual',
+    };
+    if (res.poisson) {
+      m.markets = {
+        over25: res.poisson.fairOdds.over25,
+        under25: res.poisson.fairOdds.under25,
+        bttsYes: res.poisson.fairOdds.bttsYes,
+        bttsNo: res.poisson.fairOdds.bttsNo,
+      };
+    }
+    return m;
+  }
+
+  function applyAllSavedWeaknesses() {
+    state.matches.forEach((m) => applySavedWeaknessToMatch(m));
+  }
+
   function renderAll() {
+    applyAllSavedWeaknesses();
     renderSidebar();
     renderHeroSpotlight();
     renderMatches();
