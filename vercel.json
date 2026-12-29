@@ -4,9 +4,15 @@
   "outputDirectory": ".",
   "headers": [
     {
-      "source": "/sw.js",
+      "source": "/(sw\\.js|index\\.html|app\\.js|live\\.js|styles\\.css|math\\.js|data\\.js|manifest\\.json)",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, max-age=0" }
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, max-age=0" }
+      ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, max-age=0" }
       ]
     },
     {

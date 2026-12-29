@@ -212,6 +212,12 @@
     return `<span class="live-team-badges">${parts.join('')}</span>`;
   }
 
+  function splitScoreParts(scoreStr) {
+    if (!scoreStr || typeof scoreStr !== 'string') return [null, null];
+    const parts = scoreStr.split('-').map((s) => s.trim());
+    return parts.length === 2 ? [parts[0], parts[1]] : [null, null];
+  }
+
   function teamCrest(team) {
     const code = esc((team.code || team.name.slice(0, 3)).toUpperCase());
     if (team.logo && /^https?:\/\//i.test(team.logo)) {
@@ -568,22 +574,34 @@
 
           <div class="match-card-grid">
             <div class="teams-block">
-              <div class="team-row">
-                <div class="team-info">
-                  ${teamCrest(m.home)}
-                  <span class="team-name">${m.home.rank ? `<span class="rank-pill">#${m.home.rank}</span> ` : ''}${esc(m.home.name)}</span>
-                  ${renderTeamLiveBadges(m, 'home')}
-                </div>
-                ${hRight}
-              </div>
-              <div class="team-row">
-                <div class="team-info">
-                  ${teamCrest(m.away)}
-                  <span class="team-name">${m.away.rank ? `<span class="rank-pill">#${m.away.rank}</span> ` : ''}${esc(m.away.name)}</span>
-                  ${renderTeamLiveBadges(m, 'away')}
-                </div>
-                ${aRight}
-              </div>
+              ${(() => {
+                const [scH, scA] = splitScoreParts(m.score);
+                const showScore = (m.status === 'LIVE' || m.status === 'FINISHED') && scH !== null && scA !== null;
+                return `
+                  <div class="team-row">
+                    <div class="team-info">
+                      ${teamCrest(m.home)}
+                      <span class="team-name">${m.home.rank ? `<span class="rank-pill">#${m.home.rank}</span> ` : ''}${esc(m.home.name)}</span>
+                      ${renderTeamLiveBadges(m, 'home')}
+                    </div>
+                    <div class="team-row-right">
+                      ${hRight}
+                      ${showScore ? `<span class="team-live-score ${m.status === 'LIVE' ? 'is-live' : ''}">${esc(scH)}</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="team-row">
+                    <div class="team-info">
+                      ${teamCrest(m.away)}
+                      <span class="team-name">${m.away.rank ? `<span class="rank-pill">#${m.away.rank}</span> ` : ''}${esc(m.away.name)}</span>
+                      ${renderTeamLiveBadges(m, 'away')}
+                    </div>
+                    <div class="team-row-right">
+                      ${aRight}
+                      ${showScore ? `<span class="team-live-score ${m.status === 'LIVE' ? 'is-live' : ''}">${esc(scA)}</span>` : ''}
+                    </div>
+                  </div>
+                `;
+              })()}
             </div>
 
             <div class="analyst-prob-col">
@@ -2757,7 +2775,16 @@
 
   function registerSW() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!reloaded) {
+          reloaded = true;
+          window.location.reload();
+        }
+      });
+      navigator.serviceWorker.register('sw.js').then((reg) => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
     }
   }
 

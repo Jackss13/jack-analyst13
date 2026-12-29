@@ -16,7 +16,8 @@ const JackLive = (() => {
     { sport: 'football', league: 'Liga Portugal', country: 'Portugal', path: 'soccer/por.1', hasDraw: true },
     { sport: 'football', league: 'Liga 1 Indonesia', country: 'Indonesia', path: 'soccer/idn.1', hasDraw: true },
     { sport: 'football', league: 'A-League Men', country: 'Australia', path: 'soccer/aus.1', hasDraw: true },
-    { sport: 'football', league: 'Egyptian Premier League', country: 'Mesir', path: 'soccer/egy.1', hasDraw: true },
+    { sport: 'football', league: 'CAF Champions League (Klub Mesir & Afrika)', country: 'Afrika/Mesir', path: 'soccer/caf.champions', hasDraw: true },
+    { sport: 'football', league: 'CAF Confederation Cup (Klub Mesir & Afrika)', country: 'Afrika/Mesir', path: 'soccer/caf.confed', hasDraw: true },
     { sport: 'football', league: 'Saudi Pro League', country: 'Arab Saudi', path: 'soccer/ksa.1', hasDraw: true },
     { sport: 'football', league: 'Champions League', country: 'Eropa', path: 'soccer/uefa.champions', hasDraw: true },
     { sport: 'basketball', league: 'NBA', country: 'AS', path: 'basketball/nba', hasDraw: false },
@@ -545,18 +546,18 @@ const JackLive = (() => {
   async function fetchDirectESPN() {
     const now = new Date();
     const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' });
-    const dPrev = fmt.format(new Date(now.getTime() - 86400000)).replace(/-/g, '');
-    const d0 = fmt.format(now).replace(/-/g, '');
-    const d1 = fmt.format(new Date(now.getTime() + 86400000)).replace(/-/g, '');
-    const d2 = fmt.format(new Date(now.getTime() + 2 * 86400000)).replace(/-/g, '');
-    const d7 = fmt.format(new Date(now.getTime() + 7 * 86400000)).replace(/-/g, '');
+    const singleDates = [];
+    for (let offset = -1; offset <= 7; offset++) {
+      singleDates.push(fmt.format(new Date(now.getTime() + offset * 86400000)).replace(/-/g, ''));
+    }
     const seen = new Set();
     const matches = [];
     let feedsOk = 0;
 
     const reqs = [];
     DIRECT_FEEDS.forEach((meta) => {
-      const dates = meta.sport === 'football' ? [dPrev, d0, d1, `${d2}-${d7}`] : [dPrev, d0, d1];
+      // ESPN menolak rentang tanggal (HTTP 400), gunakan tanggal tunggal
+      const dates = meta.sport === 'football' ? singleDates : singleDates.slice(0, 3);
       dates.forEach((d) => {
         reqs.push(
           fetch(`https://site.api.espn.com/apis/site/v2/sports/${meta.path}/scoreboard?dates=${d}`)

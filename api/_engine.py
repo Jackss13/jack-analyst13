@@ -42,7 +42,8 @@ LEAGUE_FEEDS = [
     {"sport": "football", "league": "Liga Portugal", "country": "Portugal", "path": "soccer/por.1", "hasDraw": True},
     {"sport": "football", "league": "Liga 1 Indonesia", "country": "Indonesia", "path": "soccer/idn.1", "hasDraw": True},
     {"sport": "football", "league": "A-League Men", "country": "Australia", "path": "soccer/aus.1", "hasDraw": True},
-    {"sport": "football", "league": "Egyptian Premier League", "country": "Mesir", "path": "soccer/egy.1", "hasDraw": True},
+    {"sport": "football", "league": "CAF Champions League (Klub Mesir & Afrika)", "country": "Afrika/Mesir", "path": "soccer/caf.champions", "hasDraw": True},
+    {"sport": "football", "league": "CAF Confederation Cup (Klub Mesir & Afrika)", "country": "Afrika/Mesir", "path": "soccer/caf.confed", "hasDraw": True},
     {"sport": "football", "league": "Saudi Pro League", "country": "Arab Saudi", "path": "soccer/ksa.1", "hasDraw": True},
     {"sport": "football", "league": "Champions League", "country": "Eropa", "path": "soccer/uefa.champions", "hasDraw": True},
     {"sport": "football", "league": "Europa League", "country": "Eropa", "path": "soccer/uefa.europa", "hasDraw": True},
@@ -99,21 +100,14 @@ def fetch_future_results(today_wib: dt.date, force: bool = False) -> list[dict]:
             return list(_future_cache["items"])  # type: ignore[arg-type]
 
     tasks: list[tuple[dict, str]] = []
-    # Rentang hari +2..+4 dan +5..+7 (2 batch agar sepak bola tidak kena limit 100 laga)
-    r1 = f"{(today_wib + dt.timedelta(days=2)).strftime('%Y%m%d')}-{(today_wib + dt.timedelta(days=4)).strftime('%Y%m%d')}"
-    r2 = f"{(today_wib + dt.timedelta(days=5)).strftime('%Y%m%d')}-{(today_wib + dt.timedelta(days=SCHEDULE_DAYS_AHEAD)).strftime('%Y%m%d')}"
-
+    # ESPN menolak rentang tanggal (HTTP 400), jadi wajib kirim tanggal tunggal YYYYMMDD
     for feed in LEAGUE_FEEDS:
-        if feed["sport"] == "football":
-            tasks.append((feed, r1))
-            tasks.append((feed, r2))
-        elif feed["sport"] in ("basketball", "hockey"):
-            # ESPN NBA/NHL memakai tanggal tunggal YYYYMMDD
+        if feed["sport"] in ("football", "basketball", "hockey"):
             for offset in range(2, SCHEDULE_DAYS_AHEAD + 1):
                 tasks.append((feed, (today_wib + dt.timedelta(days=offset)).strftime("%Y%m%d")))
 
     results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
         futs = [pool.submit(fetch_feed_for_date, feed, d) for feed, d in tasks]
         for fut in concurrent.futures.as_completed(futs):
             try:

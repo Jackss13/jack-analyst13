@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jack-analyst-pwa-v17';
+const CACHE_NAME = 'jack-analyst-pwa-v18';
 const ASSETS = [
   './',
   './index.html',
@@ -34,6 +34,29 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(event.request));
     return;
   }
+
+  // Network-First untuk HTML/JS/CSS/manifest agar setiap update langsung tampil tanpa stuck di cache lama
+  const isFreshAsset =
+    event.request.mode === 'navigate' ||
+    /\.(html|js|css|json)$/i.test(reqUrl.pathname) ||
+    reqUrl.pathname === '/';
+
+  if (isFreshAsset) {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-store' })
+        .then((resp) => {
+          if (resp && resp.status === 200 && resp.type === 'basic') {
+            const copy = resp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return resp;
+        })
+        .catch(() => caches.match(event.request).then((c) => c || caches.match('./index.html')))
+    );
+    return;
+  }
+
+  // Cache-First hanya untuk aset statis berat (ikon/gambar)
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
@@ -43,7 +66,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
         return resp;
-      }).catch(() => caches.match('./index.html'));
+      });
     })
   );
 });
