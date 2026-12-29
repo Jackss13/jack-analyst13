@@ -68,6 +68,7 @@
     activeView: 'matches',
     sportFilter: 'all',
     timeFilter: 'all',
+    dayFilter: 'all',
     leagueFilter: 'all',
     riskFilter: 'all',
     sortBy: 'featured',
@@ -241,7 +242,12 @@
     let list = state.matches.filter((m) => {
       if (state.sportFilter !== 'all' && m.sport !== state.sportFilter) return false;
       if (state.timeFilter === 'saved' && !state.favorites.includes(m.id)) return false;
-      if (state.timeFilter !== 'all' && state.timeFilter !== 'saved' && m.dayGroup !== state.timeFilter) return false;
+      if (state.timeFilter === 'tomorrow' || state.timeFilter === 'upcoming') {
+        if (m.dayGroup !== 'tomorrow' && m.dayGroup !== 'upcoming') return false;
+      } else if (state.timeFilter !== 'all' && state.timeFilter !== 'saved' && m.dayGroup !== state.timeFilter) {
+        return false;
+      }
+      if (state.dayFilter !== 'all' && m.dayKey !== state.dayFilter) return false;
       if (state.leagueFilter !== 'all' && m.league !== state.leagueFilter) return false;
       if (state.riskFilter !== 'all' && m.pick.risk !== state.riskFilter) return false;
       if (q) {
@@ -276,7 +282,15 @@
     const sportListEl = document.getElementById('sportList');
     const chipsEl = document.getElementById('mobileSportChips');
 
-    const sportsHtml = Object.values(SPORTS_META).map((s) => {
+    const visibleSports = Object.values(SPORTS_META).filter((s) => {
+      if (s.id === 'all' || s.id === state.sportFilter) return true;
+      if (s.id === 'badminton' || s.id === 'esports') {
+        return state.matches.some((m) => m.sport === s.id);
+      }
+      return true;
+    });
+
+    const sportsHtml = visibleSports.map((s) => {
       const count = s.id === 'all' ? state.matches.length : state.matches.filter((m) => m.sport === s.id).length;
       return `
         <button class="filter-item ${state.sportFilter === s.id ? 'active' : ''}" data-sport="${s.id}">
@@ -287,7 +301,7 @@
     }).join('');
     sportListEl.innerHTML = sportsHtml;
 
-    chipsEl.innerHTML = Object.values(SPORTS_META).map((s) => `
+    chipsEl.innerHTML = visibleSports.map((s) => `
       <button class="chip-btn ${state.sportFilter === s.id ? 'active' : ''}" data-sport="${s.id}">
         ${SPORT_EMOJI[s.id]} ${esc(s.name)}
       </button>
@@ -297,7 +311,7 @@
     document.getElementById('countAll').textContent = state.matches.length;
     document.getElementById('countLive').textContent = state.matches.filter((m) => m.dayGroup === 'live').length;
     document.getElementById('countToday').textContent = state.matches.filter((m) => m.dayGroup === 'today').length;
-    document.getElementById('countTomorrow').textContent = state.matches.filter((m) => m.dayGroup === 'tomorrow').length;
+    document.getElementById('countTomorrow').textContent = state.matches.filter((m) => m.dayGroup === 'tomorrow' || m.dayGroup === 'upcoming').length;
     const finEl = document.getElementById('countFinished');
     if (finEl) finEl.textContent = state.matches.filter((m) => m.dayGroup === 'finished').length;
     document.getElementById('countSaved').textContent = state.favorites.length;
@@ -399,7 +413,41 @@
     });
   }
 
+  function renderDayStrip() {
+    const strip = document.getElementById('dayStrip');
+    if (!strip) return;
+    const baseList = state.matches.filter((m) => {
+      if (!m.dayKey || m.status === 'FINISHED') return false;
+      if (state.sportFilter !== 'all' && m.sport !== state.sportFilter) return false;
+      if (state.leagueFilter !== 'all' && m.league !== state.leagueFilter) return false;
+      return true;
+    });
+    const map = new Map();
+    baseList.forEach((m) => {
+      const prev = map.get(m.dayKey);
+      if (prev) prev.count++;
+      else map.set(m.dayKey, { key: m.dayKey, label: m.dayLabelShort || m.dayKey, count: 1 });
+    });
+    const days = [...map.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(0, 8);
+    if (days.length <= 1) {
+      strip.innerHTML = '';
+      return;
+    }
+    const allCount = days.reduce((s, d) => s + d.count, 0);
+    strip.innerHTML = `
+      <button class="day-pill ${state.dayFilter === 'all' ? 'active' : ''}" data-day="all">
+        Semua Hari <span class="day-pill-cnt">${allCount}</span>
+      </button>
+      ${days.map((d) => `
+        <button class="day-pill ${state.dayFilter === d.key ? 'active' : ''}" data-day="${esc(d.key)}">
+          ${esc(d.label)} <span class="day-pill-cnt">${d.count}</span>
+        </button>
+      `).join('')}
+    `;
+  }
+
   function renderMatches() {
+    renderDayStrip();
     const list = getFilteredMatches();
     const container = document.getElementById('matchList');
     document.getElementById('matchesCountText').textContent = `${list.length} laga`;
@@ -438,9 +486,11 @@
         resetBtn.addEventListener('click', () => {
           state.sportFilter = 'all';
           state.timeFilter = 'all';
+          state.dayFilter = 'all';
           state.leagueFilter = 'all';
           state.riskFilter = 'all';
           state.searchQuery = '';
+          state.renderLimit = RENDER_STEP;
           document.getElementById('searchInput').value = '';
           document.getElementById('riskFilter').value = 'all';
           renderAll();
@@ -2171,10 +2221,23 @@
       const timeBtn = e.target.closest('[data-time]');
       if (timeBtn) {
         state.timeFilter = timeBtn.dataset.time;
+        state.dayFilter = 'all';
         state.renderLimit = RENDER_STEP;
         renderSidebar();
         scheduleRenderMatches();
         closeMobileDrawers();
+        return;
+      }
+
+      const dayBtn = e.target.closest('[data-day]');
+      if (dayBtn) {
+        state.dayFilter = dayBtn.dataset.day;
+        if (state.timeFilter === 'finished' || state.timeFilter === 'live') {
+          state.timeFilter = 'all';
+        }
+        state.renderLimit = RENDER_STEP;
+        renderSidebar();
+        scheduleRenderMatches();
         return;
       }
 
@@ -2632,7 +2695,7 @@
         const movedCnt = Object.keys(state.oddsMoves).length;
         updateLiveStatusUI(
           'live',
-          `<strong>LIVE REAL-TIME</strong> — <strong>${liveCnt}</strong> live • <strong>${upcomingCnt}</strong> akan main • <strong>${oddsCnt}</strong> odds pasar${movedCnt ? ` • <strong>${movedCnt}</strong> odds berubah` : ''} • ${esc(res.updatedWib)} (auto 30 dtk)`
+          `<strong>LIVE REAL-TIME</strong> — <strong>${liveCnt}</strong> live • <strong>${upcomingCnt}</strong> jadwal 7 hari • <strong>${oddsCnt}</strong> odds pasar${movedCnt ? ` • <strong>${movedCnt}</strong> odds berubah` : ''} • ${esc(res.updatedWib)} (auto 30 dtk)`
         );
         if (!silent) toast(`Real-time diperbarui: ${state.liveMatches.length} laga (${liveCnt} LIVE)`);
         startLiveAutoRefresh();

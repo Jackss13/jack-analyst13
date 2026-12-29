@@ -50,11 +50,12 @@ const JackLive = (() => {
   function formatWibParts(isoDate) {
     const date = new Date(isoDate);
     if (Number.isNaN(date.getTime())) {
-      return { dayGroup: 'today', statusLabel: 'HARI INI', timeLabel: 'Jadwal WIB', sortTs: Date.now() };
+      return { dayGroup: 'today', dayKey: '', dayLabelShort: 'Hari Ini', statusLabel: 'HARI INI', timeLabel: 'Jadwal WIB', sortTs: Date.now() };
     }
     const now = new Date();
     const fmtDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' });
     const fmtTime = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hour12: false });
+    const fmtShortDay = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'short', day: 'numeric', month: 'short' });
 
     const targetKey = fmtDate.format(date);
     const todayKey = fmtDate.format(now);
@@ -62,24 +63,31 @@ const JackLive = (() => {
     const yesterdayKey = fmtDate.format(new Date(now.getTime() - 86400000));
 
     const hhmm = fmtTime.format(date).replace('.', ':');
-    let dayPrefix = targetKey.slice(5);
+    const prettyDay = fmtShortDay.format(date).replace(/\./g, '');
+    let dayPrefix = prettyDay;
+    let dayLabelShort = prettyDay;
     let dayGroup = 'upcoming';
 
     if (targetKey === todayKey) {
       dayPrefix = 'Hari Ini';
+      dayLabelShort = 'Hari Ini';
       dayGroup = 'today';
     } else if (targetKey === tomorrowKey) {
       dayPrefix = 'Besok';
+      dayLabelShort = 'Besok';
       dayGroup = 'tomorrow';
     } else if (targetKey === yesterdayKey) {
       dayPrefix = 'Kemarin';
+      dayLabelShort = 'Kemarin';
       dayGroup = 'today';
     } else if (date.getTime() > now.getTime()) {
-      dayGroup = 'tomorrow';
+      dayGroup = 'upcoming';
     }
 
     return {
       dayGroup,
+      dayKey: targetKey,
+      dayLabelShort,
       timeLabel: `${dayPrefix} • ${hhmm} WIB`,
       hhmm,
       sortTs: date.getTime(),
@@ -127,6 +135,8 @@ const JackLive = (() => {
       const hintTs = finishedAtHint ? Date.parse(finishedAtHint) : NaN;
       finishedAt = Number.isFinite(hintTs) ? Math.min(nowMs, hintTs) : estimateFinishTs(wib.sortTs, meta.sport, nowMs);
       if (nowMs - finishedAt >= MAX_FINISHED_MS) return null;
+    } else if (stateStr === 'pre' && wib.sortTs - nowMs > 8 * 86400 * 1000) {
+      return null;
     }
 
     let status = 'TODAY';
@@ -148,7 +158,7 @@ const JackLive = (() => {
       timeLabel = `SELESAI (${statusType.shortDetail || 'FT'})`;
       score = `${hScore ?? 0} - ${aScore ?? 0}`;
     } else {
-      status = dayGroup === 'tomorrow' ? 'TOMORROW' : 'TODAY';
+      status = (dayGroup === 'tomorrow' || dayGroup === 'upcoming') ? 'TOMORROW' : 'TODAY';
     }
 
     const hRecSummary = homeComp.records?.[0]?.summary || '';
@@ -370,6 +380,8 @@ const JackLive = (() => {
       clock: timeLabel,
       timeLabel,
       dayGroup,
+      dayKey: wib.dayKey || '',
+      dayLabelShort: wib.dayLabelShort || '',
       sortTs: wib.sortTs,
       finishedAt,
       score,
@@ -494,13 +506,16 @@ const JackLive = (() => {
     const dPrev = fmt.format(new Date(now.getTime() - 86400000)).replace(/-/g, '');
     const d0 = fmt.format(now).replace(/-/g, '');
     const d1 = fmt.format(new Date(now.getTime() + 86400000)).replace(/-/g, '');
+    const d2 = fmt.format(new Date(now.getTime() + 2 * 86400000)).replace(/-/g, '');
+    const d7 = fmt.format(new Date(now.getTime() + 7 * 86400000)).replace(/-/g, '');
     const seen = new Set();
     const matches = [];
     let feedsOk = 0;
 
     const reqs = [];
     DIRECT_FEEDS.forEach((meta) => {
-      [dPrev, d0, d1].forEach((d) => {
+      const dates = meta.sport === 'football' ? [dPrev, d0, d1, `${d2}-${d7}`] : [dPrev, d0, d1];
+      dates.forEach((d) => {
         reqs.push(
           fetch(`https://site.api.espn.com/apis/site/v2/sports/${meta.path}/scoreboard?dates=${d}`)
             .then((r) => (r.ok ? r.json() : null))

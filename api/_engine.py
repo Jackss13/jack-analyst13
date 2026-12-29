@@ -20,6 +20,8 @@ import xml.etree.ElementTree as ET
 CACHE_TTL_SECONDS = 25
 STANDINGS_TTL_SECONDS = 900  # Klasemen diperbarui tiap 15 menit
 SUMMARY_TTL_SECONDS = 90     # Summary H2H/cedera/statistik/odds tiap 90 detik
+FUTURE_TTL_SECONDS = 600     # Jadwal hari +2 s/d +7 diperbarui tiap 10 menit
+SCHEDULE_DAYS_AHEAD = 7      # Tarik jadwal pertandingan hingga 7 hari ke depan
 MAX_FINISHED_HOURS = 24      # Pertandingan selesai otomatis dihapus setelah maksimal 24 jam
 SPORT_DURATION_HOURS = {
     "football": 2.0,
@@ -53,6 +55,7 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) JackAnalyst/3.0"
 
 _cache_lock = threading.Lock()
 _cache: dict[str, object] = {"ts": 0.0, "payload": None}
+_future_cache: dict[str, object] = {"ts": 0.0, "date_key": "", "items": []}
 _standings_cache: dict[str, object] = {"ts": 0.0, "data": {}}
 _summary_cache: dict[str, dict[str, object]] = {}
 
@@ -70,7 +73,7 @@ def fetch_json(url: str, timeout: float = 8.0) -> dict | None:
 
 def fetch_feed_for_date(feed: dict, date_str: str) -> dict:
     url = f"https://site.api.espn.com/apis/site/v2/sports/{feed['path']}/scoreboard?dates={date_str}"
-    data = fetch_json(url)
+    data = fetch_json(url, timeout=6.5)
     events = data.get("events", []) if isinstance(data, dict) else []
     return {
         "meta": feed,
@@ -78,6 +81,50 @@ def fetch_feed_for_date(feed: dict, date_str: str) -> dict:
         "ok": data is not None,
         "events": events,
     }
+
+
+def fetch_future_results(today_wib: dt.date, force: bool = False) -> list[dict]:
+    """Mengambil jadwal hari +2 hingga +7 dengan cache 10 menit agar respons cepat."""
+    date_key = today_wib.isoformat()
+    now = time.time()
+    with _cache_lock:
+        if (
+            not force
+            and _future_cache["date_key"] == date_key
+            and _future_cache["items"]
+            and (now - float(_future_cache["ts"])) < FUTURE_TTL_SECONDS
+        ):
+            return list(_future_cache["items"])  # type: ignore[arg-type]
+
+    tasks: list[tuple[dict, str]] = []
+    # Rentang hari +2..+4 dan +5..+7 (2 batch agar sepak bola tidak kena limit 100 laga)
+    r1 = f"{(today_wib + dt.timedelta(days=2)).strftime('%Y%m%d')}-{(today_wib + dt.timedelta(days=4)).strftime('%Y%m%d')}"
+    r2 = f"{(today_wib + dt.timedelta(days=5)).strftime('%Y%m%d')}-{(today_wib + dt.timedelta(days=SCHEDULE_DAYS_AHEAD)).strftime('%Y%m%d')}"
+
+    for feed in LEAGUE_FEEDS:
+        if feed["sport"] == "football":
+            tasks.append((feed, r1))
+            tasks.append((feed, r2))
+        elif feed["sport"] in ("basketball", "hockey"):
+            # ESPN NBA/NHL memakai tanggal tunggal YYYYMMDD
+            for offset in range(2, SCHEDULE_DAYS_AHEAD + 1):
+                tasks.append((feed, (today_wib + dt.timedelta(days=offset)).strftime("%Y%m%d")))
+
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+        futs = [pool.submit(fetch_feed_for_date, feed, d) for feed, d in tasks]
+        for fut in concurrent.futures.as_completed(futs):
+            try:
+                results.append(fut.result())
+            except Exception:
+                pass
+
+    with _cache_lock:
+        if any(r.get("ok") for r in results):
+            _future_cache["ts"] = now
+            _future_cache["date_key"] = date_key
+            _future_cache["items"] = results
+    return results
 
 
 def _extract_stat(stats_list: list, *names: str) -> float | None:
@@ -598,11 +645,16 @@ def get_live_payload(force: bool = False) -> dict:
             except Exception:
                 pass
 
+    # Gabungkan jadwal 5-7 hari ke depan (di-cache 10 menit agar tetap cepat)
+    future_results = fetch_future_results(today_wib, force=force)
+    results.extend(future_results)
+
     seen_ids: set[str] = set()
     bundled_events = []
     feeds_ok = 0
     now_utc = dt.datetime.now(dt.timezone.utc)
     max_finished_sec = MAX_FINISHED_HOURS * 3600
+    max_ahead_sec = (SCHEDULE_DAYS_AHEAD + 1) * 86400
 
     def _parse_iso_utc(date_str: str) -> dt.datetime | None:
         if not date_str:
@@ -640,6 +692,10 @@ def get_live_payload(force: bool = False) -> dict:
                     if (now_utc - est_finish_dt).total_seconds() >= max_finished_sec:
                         continue
                     est_finish_iso = est_finish_dt.isoformat()
+            elif ev_state == "pre":
+                kickoff_dt = _parse_iso_utc(ev.get("date") or comp.get("date") or "")
+                if kickoff_dt is not None and (kickoff_dt - now_utc).total_seconds() > max_ahead_sec:
+                    continue
 
             for c in comp.get("competitors") or []:
                 side = c.get("homeAway")

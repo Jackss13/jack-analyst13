@@ -113,27 +113,27 @@
         <h3 class="sidebar-heading">Waktu Laga</h3>
         <div class="time-filter-list" id="timeFilterList">
           <button class="filter-item active" data-time="all">
-            <span>Semua Jadwal</span>
+            <span class="filter-label"><span class="filter-icon">🗓</span> Semua Jadwal</span>
             <span class="count-pill" id="countAll">0</span>
           </button>
           <button class="filter-item" data-time="live">
-            <span class="flex-row"><span class="live-dot"></span> Sedang Berlangsung</span>
+            <span class="filter-label"><span class="live-dot live-dot-inline"></span> Sedang Live</span>
             <span class="count-pill live" id="countLive">0</span>
           </button>
           <button class="filter-item" data-time="today">
-            <span>Hari Ini</span>
+            <span class="filter-label"><span class="filter-icon">⚡</span> Hari Ini</span>
             <span class="count-pill" id="countToday">0</span>
           </button>
-          <button class="filter-item" data-time="tomorrow">
-            <span>Akan Datang</span>
+          <button class="filter-item" data-time="tomorrow" title="Jadwal pertandingan hingga 7 hari ke depan">
+            <span class="filter-label"><span class="filter-icon">📅</span> 7 Hari ke Depan</span>
             <span class="count-pill" id="countTomorrow">0</span>
           </button>
           <button class="filter-item" data-time="finished" title="Pertandingan selesai otomatis terhapus maksimal 24 jam setelah selesai">
-            <span>Selesai <small class="muted-text" style="font-size:0.68rem">≤24j</small></span>
+            <span class="filter-label"><span class="filter-icon">✓</span> Selesai <span class="filter-subtag">≤24j</span></span>
             <span class="count-pill" id="countFinished">0</span>
           </button>
           <button class="filter-item" data-time="saved">
-            <span>Favorit ★</span>
+            <span class="filter-label"><span class="filter-icon star">★</span> Favorit</span>
             <span class="count-pill" id="countSaved">0</span>
           </button>
         </div>
@@ -208,6 +208,9 @@
             </select>
           </div>
         </div>
+
+        <!-- Day Selector Strip (7 Hari ke Depan) -->
+        <div class="day-strip" id="dayStrip" aria-label="Filter tanggal pertandingan"></div>
 
         <!-- Legend Header bergaya Match Analyst -->
         <div class="odds-legend desktop-only">
