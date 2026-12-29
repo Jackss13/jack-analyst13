@@ -6,11 +6,11 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+API_DIR = Path(__file__).resolve().parent
+if str(API_DIR) not in sys.path:
+    sys.path.insert(0, str(API_DIR))
 
-from server import fetch_event_summary  # noqa: E402
+from _engine import fetch_event_summary  # noqa: E402
 
 
 class handler(BaseHTTPRequestHandler):
