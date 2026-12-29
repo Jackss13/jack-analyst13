@@ -235,45 +235,42 @@ const JackLive = (() => {
     const pDraw = meta.hasDraw && vigRes ? vigRes.fairProbsPct[1] : 0;
     const pAway = vigRes ? vigRes.fairProbsPct[meta.hasDraw ? 2 : 1] : Math.round((1 / oAway) * 100);
 
-    // Susun rekomendasi otomatis ala pengamat profesional
+    // Susun rekomendasi pasar paling aman dengan odds referensi tidak terlalu kecil (sweet spot ~1.40-2.20)
     const homeName = homeComp.team.shortDisplayName || homeComp.team.displayName;
     const awayName = awayComp.team.shortDisplayName || awayComp.team.displayName;
 
-    let selection = `${homeName} Menang (1)`;
-    let pickType = '1';
-    let pickOdds = oHome;
-    let pickProb = pHome;
-
-    if (pAway > pHome + 3) {
-      selection = `${awayName} Menang (2)`;
-      pickType = '2';
-      pickOdds = oAway;
-      pickProb = pAway;
-    } else if (meta.hasDraw && pHome >= 40 && pHome < 55) {
-      selection = `${homeName} / Seri (1X)`;
-      pickType = '1X';
-      pickProb = +(pHome + pDraw).toFixed(1);
-      pickOdds = +(Math.max(1.18, EdgeMath.probToOdds(pickProb / 100))).toFixed(2);
-    } else if (meta.hasDraw && pAway >= 38 && pAway < 52 && pAway >= pHome) {
-      selection = `${awayName} / Seri (X2)`;
-      pickType = 'X2';
-      pickProb = +(pAway + pDraw).toFixed(1);
-      pickOdds = +(Math.max(1.18, EdgeMath.probToOdds(pickProb / 100))).toFixed(2);
-    }
+    const smartRec = EdgeMath.recommendSmartMarkets({
+      homeName,
+      awayName,
+      sport: meta.sport,
+      hasDraw: meta.hasDraw,
+      pHome,
+      pDraw,
+      pAway,
+      oHome,
+      oDraw,
+      oAway,
+      poisson,
+    });
+    const bestRec = smartRec.best;
+    const selection = bestRec.selection;
+    const pickType = bestRec.code;
+    const pickOdds = bestRec.odds;
+    const pickProb = bestRec.probPct;
 
     // Jika sedang LIVE, sesuaikan skor confidence berbasis selisih skor sementara
-    let confidence = Math.round(Math.max(54, Math.min(89, 44 + pickProb * 0.52)));
+    let confidence = Math.round(Math.max(54, Math.min(90, 44 + pickProb * 0.52)));
     if (status === 'LIVE' && hScore !== undefined && aScore !== undefined) {
       const diff = Number(hScore) - Number(aScore);
-      if (pickType.startsWith('1') && diff > 0) confidence = Math.min(92, confidence + 7);
-      if (pickType.startsWith('2') && diff < 0) confidence = Math.min(92, confidence + 7);
-      if (Math.abs(diff) === 0) confidence = Math.max(52, confidence - 4);
+      if ((pickType.startsWith('M1') || pickType.startsWith('1X')) && diff > 0) confidence = Math.min(93, confidence + 7);
+      if ((pickType.startsWith('M2') || pickType.startsWith('X2')) && diff < 0) confidence = Math.min(93, confidence + 7);
+      if (Math.abs(diff) === 0) confidence = Math.max(52, confidence - 3);
     }
 
     let risk = 'Pantau';
-    if (confidence >= 79) risk = 'Aman';
-    else if (confidence >= 70 && pickOdds >= 1.55) risk = 'Value';
-    else if (confidence < 63) risk = 'Berisiko';
+    if (pickProb >= 62 && pickOdds >= 1.40) risk = 'Aman';
+    else if (confidence >= 68 && pickOdds >= 1.48) risk = 'Value';
+    else if (pickProb < 48) risk = 'Berisiko';
 
     let predictedScore = '2 - 1';
     let scoreAlternatives = [];
@@ -413,12 +410,16 @@ const JackLive = (() => {
         bttsNo: poisson.fairOdds.bttsNo,
       } : {},
       pick: {
+        code: bestRec.code,
         selection,
         type: pickType,
         odds: +pickOdds.toFixed(2),
         probPct: Math.round(pickProb),
         confidence,
         risk,
+        safetyTag: bestRec.safetyTag,
+        recReason: bestRec.reason,
+        alternatives: smartRec.alternatives,
         predictedScore,
         scoreAlternatives,
         scoreRationale,

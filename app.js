@@ -509,8 +509,8 @@
 
           <div class="match-card-footer">
             <div class="pick-summary">
-              <span class="pick-chip">★ ${esc(m.pick.selection)} @ ${m.pick.odds.toFixed(2)}</span>
-              <span class="score-chip">Proyeksi: ${esc(m.pick.predictedScore)}</span>
+              <span class="pick-chip">★ ${m.pick.code ? `[${esc(m.pick.code)}] ` : ''}${esc(m.pick.selection)} @ ${m.pick.odds.toFixed(2)}</span>
+              <span class="score-chip">${m.pick.safetyTag ? `${esc(m.pick.safetyTag)} · ` : ''}Peluang ${m.pick.probPct}% · Skor ${esc(m.pick.predictedScore)}</span>
             </div>
             <div class="card-actions">
               <button class="btn btn-ghost btn-sm" data-action="detail" data-id="${esc(m.id)}">Analisis</button>
@@ -667,17 +667,38 @@
       </div>
 
       <div class="pick-highlight-box mb-12">
-        <div class="flex-between">
+        <div class="flex-between" style="flex-wrap:wrap;gap:6px">
           <div>
-            <div class="muted-text small">Rekomendasi Utama Analis</div>
+            <div class="muted-text small">Rekomendasi Paling Aman (Odds Tidak Receh)</div>
             <div class="pick-highlight-title">★ ${esc(m.pick.selection)} @ ${m.pick.odds.toFixed(2)}</div>
           </div>
-          <span class="risk-badge ${esc(m.pick.risk)}">${esc(m.pick.risk)}</span>
+          <div class="flex-row gap-6">
+            ${m.pick.safetyTag ? `<span class="insight-pill strong">${esc(m.pick.safetyTag)}</span>` : ''}
+            <span class="risk-badge ${esc(m.pick.risk)}">${esc(m.pick.risk)}</span>
+          </div>
         </div>
         <div class="pick-highlight-meta">
           <span>Probabilitas: <strong>${m.pick.probPct}%</strong></span>
-          <span>Keyakinan (Confidence): <strong class="accent-green">${m.pick.confidence}%</strong></span>
+          <span>Ref Odds: <strong>${m.pick.odds.toFixed(2)}</strong></span>
+          <span>Keyakinan: <strong class="accent-green">${m.pick.confidence}%</strong></span>
         </div>
+        ${m.pick.recReason ? `<div class="muted-text small" style="margin-top:6px;line-height:1.4">💡 ${esc(m.pick.recReason)}</div>` : ''}
+        ${(m.pick.alternatives && m.pick.alternatives.length) ? `
+          <div class="alt-rec-wrap">
+            <div class="alt-rec-title">Alternatif Pilihan Lainnya (klik untuk masuk ke Slip):</div>
+            <div class="alt-rec-grid">
+              ${m.pick.alternatives.map((alt) => `
+                <button class="alt-rec-btn ${isInSlip(m.id, alt.code) ? 'selected' : ''}"
+                  data-action="toggle-odd" data-id="${esc(m.id)}" data-type="${esc(alt.code)}"
+                  data-label="${esc(alt.selection)}" data-odds="${alt.odds}" data-prob="${Math.round(alt.probPct)}">
+                  <span class="alt-rec-tag">${esc(alt.altLabel || alt.safetyTag)}</span>
+                  <strong>${esc(alt.code)}</strong>
+                  <span>${alt.probPct}% · @${alt.odds.toFixed(2)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
       </div>
 
       <div class="panel-card" style="background:rgba(7,20,35,0.55)">
@@ -1395,6 +1416,9 @@
     lines.push(`🔵 *Kenapa ${m.away.name} Menang:* ${bd.awayWin}`);
     if (bd.overUnder) lines.push(`⚽ *${bd.overUnder.verdict} (${bd.overUnder.pct}%):* ${bd.overUnder.reason}`);
     if (bd.btts) lines.push(`🎯 *${bd.btts.verdict} (${bd.btts.pct}%):* ${bd.btts.reason}`);
+    if (m.pick.alternatives && m.pick.alternatives.length) {
+      lines.push(`🔁 *Alternatif Pilihan:* ${m.pick.alternatives.map((a) => `${a.code} (${a.probPct}%, @${a.odds.toFixed(2)})`).join(' | ')}`);
+    }
     if (m.weaknessMeta && (m.weaknessMeta.home.reasons.length || m.weaknessMeta.away.reasons.length)) {
       lines.push(``);
       lines.push(`⚠️ *Faktor Pelemahan Skuad:*`);

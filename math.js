@@ -132,6 +132,7 @@ const EdgeMath = (() => {
       },
       topScores,
       matrix: matrix.slice(0, 5).map((row) => row.slice(0, 5).map((p) => p / norm)),
+      fullMatrix: matrix.map((row) => row.map((p) => p / norm)),
     };
   }
 
@@ -309,25 +310,46 @@ const EdgeMath = (() => {
       }
     }
 
-    // Filter kandidat agar KONSISTEN dengan arah saran analis
-    let filtered = candidates;
-    if (pickType === '1') {
-      filtered = candidates.filter((c) => c.h > c.a);
-    } else if (pickType === '2') {
-      filtered = candidates.filter((c) => c.a > c.h);
-    } else if (pickType === '1X') {
-      // Kalau peluang menang home lebih kuat dari seri, prioritaskan kemenangan home (mis. 2-1, 2-0, 1-0) dibanding 1-1
-      const wantHomeWin = pHome >= pDraw * 1.15;
-      filtered = candidates.filter((c) => (wantHomeWin ? c.h > c.a : c.h >= c.a));
-    } else if (pickType === 'X2') {
-      const wantAwayWin = pAway >= pDraw * 1.15;
-      filtered = candidates.filter((c) => (wantAwayWin ? c.a > c.h : c.a >= c.h));
-    } else if (pickType === 'O2.5') {
-      filtered = candidates.filter((c) => c.h + c.a >= 3);
-    } else if (pickType === 'U2.5') {
-      filtered = candidates.filter((c) => c.h + c.a <= 2);
-    } else if (pickType === 'BTTS') {
-      filtered = candidates.filter((c) => c.h >= 1 && c.a >= 1);
+    // Filter kandidat agar KONSISTEN dengan arah saran analis (mendukung single & combo seperti "X2 & TO 2.5", "1X & TU 3.5", "M1")
+    const code = String(pickType || '').toUpperCase();
+    let filtered = candidates.filter((c) => {
+      if (code.includes('M1') || code === '1') {
+        if (!(c.h > c.a)) return false;
+      } else if (code.includes('M2') || code === '2') {
+        if (!(c.a > c.h)) return false;
+      } else if (code.includes('1X')) {
+        const wantHomeWin = pHome >= pDraw * 1.15;
+        if (wantHomeWin && !(c.h > c.a)) return false;
+        if (!wantHomeWin && !(c.h >= c.a)) return false;
+      } else if (code.includes('X2')) {
+        const wantAwayWin = pAway >= pDraw * 1.15;
+        if (wantAwayWin && !(c.a > c.h)) return false;
+        if (!wantAwayWin && !(c.a >= c.h)) return false;
+      } else if (code.includes('12')) {
+        if (c.h === c.a) return false;
+      }
+
+      if (code.includes('TO 1.5') && !(c.h + c.a >= 2)) return false;
+      if ((code.includes('TO 2.5') || code === 'O2.5') && !(c.h + c.a >= 3)) return false;
+      if (code.includes('TO 4.5') && !(c.h + c.a >= 5)) return false;
+      if (code.includes('TO 5.5') && !(c.h + c.a >= 6)) return false;
+      if ((code.includes('TU 2.5') || code === 'U2.5') && !(c.h + c.a <= 2)) return false;
+      if (code.includes('TU 3.5') && !(c.h + c.a <= 3)) return false;
+      if (code.includes('TU 6.5') && !(c.h + c.a <= 6)) return false;
+      if (code.includes('BTTS') && !(c.h >= 1 && c.a >= 1)) return false;
+      return true;
+    });
+
+    // Jika terlalu ketat (misal 1X dengan wantHomeWin + TU 2.5 kosong), relaksasi ke syarat dasar 1X/X2 + gol
+    if (filtered.length === 0) {
+      filtered = candidates.filter((c) => {
+        if (code.includes('1X') && !(c.h >= c.a)) return false;
+        if (code.includes('X2') && !(c.a >= c.h)) return false;
+        if ((code.includes('TO 2.5') || code === 'O2.5') && !(c.h + c.a >= 3)) return false;
+        if ((code.includes('TU 2.5') || code === 'U2.5') && !(c.h + c.a <= 2)) return false;
+        if (code.includes('TU 3.5') && !(c.h + c.a <= 3)) return false;
+        return true;
+      });
     }
 
     if (filtered.length === 0) filtered = candidates;
@@ -702,33 +724,30 @@ const EdgeMath = (() => {
     const oDraw = match.hasDraw ? probToOdds(pDraw / 100) : null;
     const oAway = probToOdds(pAway / 100);
 
-    let selection = `${match.home.name} Menang (1)`;
-    let pickType = '1';
-    let pickProb = pHome;
-    let pickOdds = oHome;
-
-    if (pAway > pHome + 3) {
-      selection = `${match.away.name} Menang (2)`;
-      pickType = '2';
-      pickProb = pAway;
-      pickOdds = oAway;
-    } else if (match.hasDraw && pHome >= 38 && pHome < 55) {
-      selection = `${match.home.name} / Seri (1X)`;
-      pickType = '1X';
-      pickProb = +(pHome + pDraw).toFixed(1);
-      pickOdds = +(Math.max(1.18, probToOdds(pickProb / 100))).toFixed(2);
-    } else if (match.hasDraw && pAway >= 38 && pAway < 52 && pAway >= pHome) {
-      selection = `${match.away.name} / Seri (X2)`;
-      pickType = 'X2';
-      pickProb = +(pAway + pDraw).toFixed(1);
-      pickOdds = +(Math.max(1.18, probToOdds(pickProb / 100))).toFixed(2);
-    }
+    const smartRec = recommendSmartMarkets({
+      homeName: match.home.name,
+      awayName: match.away.name,
+      sport: match.sport,
+      hasDraw: match.hasDraw,
+      pHome,
+      pDraw,
+      pAway,
+      oHome,
+      oDraw,
+      oAway,
+      poisson,
+    });
+    const bestRec = smartRec.best;
+    const selection = bestRec.selection;
+    const pickType = bestRec.code;
+    const pickProb = bestRec.probPct;
+    const pickOdds = bestRec.odds;
 
     const confidence = Math.round(Math.max(52, Math.min(91, 44 + pickProb * 0.52)));
     let risk = 'Pantau';
-    if (confidence >= 79) risk = 'Aman';
-    else if (confidence >= 70 && pickOdds >= 1.55) risk = 'Value';
-    else if (confidence < 63) risk = 'Berisiko';
+    if (pickProb >= 62 && pickOdds >= 1.40) risk = 'Aman';
+    else if (confidence >= 68 && pickOdds >= 1.48) risk = 'Value';
+    else if (pickProb < 48) risk = 'Berisiko';
 
     const scoreRes = isBasket
       ? { score: `${Math.round(adjHomeXg)} - ${Math.round(adjAwayXg)}`, altScores: [], reason: `Disesuaikan faktor kondisi skuad (${hw.penaltyPct}% vs ${aw.penaltyPct}%).` }
@@ -767,12 +786,16 @@ const EdgeMath = (() => {
       probs: { homePct: +pHome.toFixed(1), drawPct: +pDraw.toFixed(1), awayPct: +pAway.toFixed(1) },
       odds: { home: oHome, draw: oDraw, away: oAway },
       pick: {
+        code: bestRec.code,
         selection,
         type: pickType,
         odds: pickOdds,
         probPct: Math.round(pickProb),
         confidence,
         risk,
+        safetyTag: bestRec.safetyTag,
+        recReason: bestRec.reason,
+        alternatives: smartRec.alternatives,
         predictedScore: match.status === 'LIVE' || match.status === 'FINISHED' ? match.score : scoreRes.score,
         scoreAlternatives: scoreRes.altScores,
         scoreRationale: scoreRes.reason,
@@ -782,12 +805,199 @@ const EdgeMath = (() => {
     };
   }
 
+  /**
+   * Menghitung rekomendasi pasar statistik PALING AMAN dengan odds referensi TIDAK TERLALU KECIL
+   * (rentang ideal ~1.42–2.10, menghindari odds receh seperti 1.12–1.25).
+   * Mendukung format standar seperti: M1, M2, 1X, X2, 1X & TO 1.5, X2 & TO 2.5, 1X & TU 3.5, TO 2.5, TU 2.5, BTTS Ya.
+   */
+  function recommendSmartMarkets(params = {}) {
+    const {
+      homeName = 'Home',
+      awayName = 'Away',
+      sport = 'football',
+      hasDraw = true,
+      pHome = 45,
+      pDraw = 28,
+      pAway = 27,
+      oHome = 0,
+      oDraw = 0,
+      oAway = 0,
+      poisson = null,
+    } = params;
+
+    const candidates = [];
+    const add = (code, label, prob01, refOdds, category, reason) => {
+      const p = Math.max(0.01, Math.min(0.98, Number(prob01) || 0));
+      if (p <= 0.05) return;
+      const odds = refOdds && refOdds > 1.01 ? +Number(refOdds).toFixed(2) : probToOdds(p);
+      candidates.push({
+        code,
+        selection: `${code} — ${label}`,
+        label,
+        probPct: +(p * 100).toFixed(1),
+        odds,
+        category, // 'single' | 'double' | 'goals' | 'combo'
+        reason,
+      });
+    };
+
+    const fm = poisson?.fullMatrix || poisson?.matrix;
+    const sumWhere = (pred) => {
+      if (!fm) return 0;
+      let total = 0;
+      for (let h = 0; h < fm.length; h++) {
+        for (let a = 0; a < fm[h].length; a++) {
+          if (pred(h, a)) total += fm[h][a] || 0;
+        }
+      }
+      return total;
+    };
+
+    if (sport === 'football' && fm) {
+      const ph = sumWhere((h, a) => h > a);
+      const pd = sumWhere((h, a) => h === a);
+      const pa = sumWhere((h, a) => a > h);
+      const p1x = ph + pd;
+      const px2 = pd + pa;
+      const p12 = ph + pa;
+
+      const pO15 = sumWhere((h, a) => h + a >= 2);
+      const pO25 = sumWhere((h, a) => h + a >= 3);
+      const pU25 = sumWhere((h, a) => h + a <= 2);
+      const pU35 = sumWhere((h, a) => h + a <= 3);
+      const pBtts = sumWhere((h, a) => h >= 1 && a >= 1);
+
+      // Single & Double Chance
+      add('M1', `${homeName} Menang`, ph, oHome || probToOdds(ph), 'single', `${homeName} punya keunggulan menang langsung (${(ph * 100).toFixed(1)}%).`);
+      add('M2', `${awayName} Menang`, pa, oAway || probToOdds(pa), 'single', `${awayName} berpeluang menang langsung meski tandang (${(pa * 100).toFixed(1)}%).`);
+      add('1X', `${homeName} / Seri`, p1x, null, 'double', `Aman dari hasil imbang — ${homeName} tidak kalah (${(p1x * 100).toFixed(1)}%).`);
+      add('X2', `${awayName} / Seri`, px2, null, 'double', `Aman dari hasil imbang — ${awayName} tidak kalah (${(px2 * 100).toFixed(1)}%).`);
+      add('12', 'Salah Satu Menang (No Seri)', p12, null, 'double', `Peluang salah satu tim menang tanpa hasil imbang (${(p12 * 100).toFixed(1)}%).`);
+
+      // Goal markets
+      add('TO 2.5', 'Over 2.5 Gol', pO25, null, 'goals', `Proyeksi gol terbuka untuk minimal 3 gol (${(pO25 * 100).toFixed(1)}%).`);
+      add('TU 2.5', 'Under 2.5 Gol', pU25, null, 'goals', `Laga cenderung ketat maksimal 2 gol (${(pU25 * 100).toFixed(1)}%).`);
+      add('BTTS Ya', 'Kedua Tim Cetak Gol', pBtts, null, 'goals', `Kedua tim sama-sama produktif untuk mencetak gol (${(pBtts * 100).toFixed(1)}%).`);
+
+      // Combo markets (exact joint probability dari matriks Dixon-Coles!)
+      const p1xO15 = sumWhere((h, a) => h >= a && h + a >= 2);
+      const px2O15 = sumWhere((h, a) => a >= h && h + a >= 2);
+      const p1xO25 = sumWhere((h, a) => h >= a && h + a >= 3);
+      const px2O25 = sumWhere((h, a) => a >= h && h + a >= 3);
+      const p1xU35 = sumWhere((h, a) => h >= a && h + a <= 3);
+      const px2U35 = sumWhere((h, a) => a >= h && h + a <= 3);
+      const p1xU25 = sumWhere((h, a) => h >= a && h + a <= 2);
+      const px2U25 = sumWhere((h, a) => a >= h && h + a <= 2);
+      const pM1O15 = sumWhere((h, a) => h > a && h + a >= 2);
+      const pM2O15 = sumWhere((h, a) => a > h && h + a >= 2);
+      const p12O15 = sumWhere((h, a) => h !== a && h + a >= 2);
+      const p12U35 = sumWhere((h, a) => h !== a && h + a <= 3);
+
+      add('1X & TO 1.5', `${homeName}/Seri + Over 1.5`, p1xO15, null, 'combo', `Kombinasi aman: ${homeName} tak kalah & minimal 2 gol.`);
+      add('X2 & TO 1.5', `${awayName}/Seri + Over 1.5`, px2O15, null, 'combo', `Kombinasi aman: ${awayName} tak kalah & minimal 2 gol.`);
+      add('1X & TU 3.5', `${homeName}/Seri + Under 3.5`, p1xU35, null, 'combo', `Kombinasi aman: ${homeName} tak kalah & maks 3 gol.`);
+      add('X2 & TU 3.5', `${awayName}/Seri + Under 3.5`, px2U35, null, 'combo', `Kombinasi aman: ${awayName} tak kalah & maks 3 gol.`);
+      add('1X & TO 2.5', `${homeName}/Seri + Over 2.5`, p1xO25, null, 'combo', `Kombinasi value: ${homeName} tak kalah di laga terbuka (≥3 gol).`);
+      add('X2 & TO 2.5', `${awayName}/Seri + Over 2.5`, px2O25, null, 'combo', `Kombinasi value: ${awayName} tak kalah di laga terbuka (≥3 gol).`);
+      add('1X & TU 2.5', `${homeName}/Seri + Under 2.5`, p1xU25, null, 'combo', `Cocok untuk duel ketat: ${homeName} tak kalah & ≤2 gol.`);
+      add('X2 & TU 2.5', `${awayName}/Seri + Under 2.5`, px2U25, null, 'combo', `Cocok untuk duel ketat: ${awayName} tak kalah & ≤2 gol.`);
+      add('M1 & TO 1.5', `${homeName} Menang + Over 1.5`, pM1O15, null, 'combo', `Boost odds ${homeName} menang dengan syarat minimal 2 gol.`);
+      add('M2 & TO 1.5', `${awayName} Menang + Over 1.5`, pM2O15, null, 'combo', `Boost odds ${awayName} menang dengan syarat minimal 2 gol.`);
+      add('12 & TO 1.5', 'No Seri + Over 1.5', p12O15, null, 'combo', `Ada pemenang & minimal 2 gol tercipta.`);
+      add('12 & TU 3.5', 'No Seri + Under 3.5', p12U35, null, 'combo', `Ada pemenang tanpa pesta gol berlebihan (≤3 gol).`);
+    } else if (sport === 'hockey' && fm) {
+      const ph = sumWhere((h, a) => h > a);
+      const pa = sumWhere((h, a) => a > h);
+      const pO55 = sumWhere((h, a) => h + a >= 6);
+      const pU65 = sumWhere((h, a) => h + a <= 6);
+      const pM1O45 = sumWhere((h, a) => h > a && h + a >= 5);
+      const pM2O45 = sumWhere((h, a) => a > h && h + a >= 5);
+
+      add('M1', `${homeName} Menang (ML)`, ph, oHome || probToOdds(ph), 'single', `${homeName} unggul di laga hoki es (${(ph * 100).toFixed(1)}%).`);
+      add('M2', `${awayName} Menang (ML)`, pa, oAway || probToOdds(pa), 'single', `${awayName} unggul di laga hoki es (${(pa * 100).toFixed(1)}%).`);
+      add('TO 5.5', 'Over 5.5 Gol', pO55, null, 'goals', `Tempo serangan tinggi mendukung minimal 6 gol (${(pO55 * 100).toFixed(1)}%).`);
+      add('TU 6.5', 'Under 6.5 Gol', pU65, null, 'goals', `Penampilan kiper cenderung menahan skor ≤6 gol (${(pU65 * 100).toFixed(1)}%).`);
+      add('M1 & TO 4.5', `${homeName} + Over 4.5`, pM1O45, null, 'combo', `${homeName} menang dengan minimal 5 gol total.`);
+      add('M2 & TO 4.5', `${awayName} + Over 4.5`, pM2O45, null, 'combo', `${awayName} menang dengan minimal 5 gol total.`);
+    } else {
+      // Basket, Tenis, Badminton, Esports (2-arah)
+      const ph = Math.max(0.05, Math.min(0.95, (Number(pHome) || 50) / 100));
+      const pa = Math.max(0.05, Math.min(0.95, (Number(pAway) || 50) / 100));
+      add('M1', `${homeName} Menang`, ph, oHome || probToOdds(ph), 'single', `Peluang menang ${homeName} tercatat ${(ph * 100).toFixed(1)}%.`);
+      add('M2', `${awayName} Menang`, pa, oAway || probToOdds(pa), 'single', `Peluang menang ${awayName} tercatat ${(pa * 100).toFixed(1)}%.`);
+      if (hasDraw && pDraw > 0) {
+        const pd = pDraw / 100;
+        add('1X', `${homeName} / Seri`, ph + pd, null, 'double', `${homeName} tidak kalah.`);
+        add('X2', `${awayName} / Seri`, pa + pd, null, 'double', `${awayName} tidak kalah.`);
+      }
+    }
+
+    // Scoring untuk mencari opsi PALING AMAN namun ODDS TIDAK TERLALU KECIL (sweet spot 1.45 - 2.05)
+    const scored = candidates.map((c) => {
+      let score = c.probPct;
+      if (c.odds >= 1.45 && c.odds <= 1.88) score += 6.5;       // sweet spot ideal
+      else if (c.odds >= 1.40 && c.odds < 1.45) score += 2.0;   // cukup oke
+      else if (c.odds > 1.88 && c.odds <= 2.15) score += 2.5;   // value bagus
+      else if (c.odds < 1.32) score -= 28;                      // terlalu kecil (hindari!)
+      else if (c.odds < 1.40) score -= 14;                      // agak kecil
+      else if (c.odds > 2.35) score -= 18;                      // terlalu berisiko
+
+      // Prioritaskan sedikit pasar yang sederhana bila probabilitas bersaing
+      if (c.category === 'single' || c.category === 'double' || c.category === 'goals') score += 1.6;
+
+      let safetyTag = 'Value';
+      if (c.probPct >= 62 && c.odds >= 1.40) safetyTag = 'Aman + Value';
+      else if (c.probPct >= 68) safetyTag = 'Paling Aman';
+      else if (c.probPct >= 52 && c.odds >= 1.50) safetyTag = 'Seimbang';
+      else if (c.probPct < 45) safetyTag = 'Berisiko';
+
+      return { ...c, score, safetyTag };
+    });
+
+    // Utamakan kandidat di rentang odds >= 1.40 dan <= 2.25; fallback ke semua bila laga sangat berat sebelah
+    const idealPool = scored.filter((c) => c.odds >= 1.40 && c.odds <= 2.25).sort((a, b) => b.score - a.score);
+    const fullSorted = [...scored].sort((a, b) => b.score - a.score);
+
+    const best = idealPool[0] || fullSorted[0] || {
+      code: 'M1',
+      selection: `M1 — ${homeName} Menang`,
+      label: `${homeName} Menang`,
+      probPct: Math.round(pHome),
+      odds: oHome || 1.85,
+      category: 'single',
+      safetyTag: 'Seimbang',
+      reason: 'Opsi standar berdasarkan probabilitas tertinggi.',
+    };
+
+    // Susun 3 alternatif beragam (mis. paling aman absolut + opsi combo/value berbeda)
+    const alternatives = [];
+    const seenCodes = new Set([best.code]);
+    const safestAny = [...scored].filter((c) => !seenCodes.has(c.code)).sort((a, b) => b.probPct - a.probPct)[0];
+    if (safestAny && safestAny.probPct >= best.probPct + 4) {
+      alternatives.push({ ...safestAny, altLabel: 'Lebih Aman' });
+      seenCodes.add(safestAny.code);
+    }
+    for (const c of (idealPool.length ? idealPool : fullSorted)) {
+      if (seenCodes.has(c.code)) continue;
+      alternatives.push({ ...c, altLabel: c.category === 'combo' ? 'Kombo' : c.odds >= 1.75 ? 'Value' : 'Alternatif' });
+      seenCodes.add(c.code);
+      if (alternatives.length >= 3) break;
+    }
+
+    return {
+      best,
+      alternatives,
+      all: fullSorted.slice(0, 8),
+    };
+  }
+
   return {
     poissonPMF,
     analyzePoisson,
     estimateAttackDefenseXg,
     computeWeaknessAdjustment,
     recalculateWithWeakness,
+    recommendSmartMarkets,
     pickRealisticScore,
     buildMatchBreakdown,
     probToOdds,
