@@ -1,1 +1,0 @@
-# Jack Analyst hanya menggunakan Python 3 standard library (tanpa dependensi eksternal)
