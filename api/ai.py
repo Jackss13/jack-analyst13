@@ -15,45 +15,71 @@ import re
 import urllib.error
 import urllib.request
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash").strip() or "gemini-2.0-flash"
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip()
+GEMINI_FALLBACK_MODELS = [
+    m for m in (
+        GEMINI_MODEL,
+        "gemini-2.5-flash",
+        "gemini-flash-latest",
+        "gemini-2.0-flash",
+    ) if m
+]
+# Deduplikasi sambil menjaga urutan prioritas
+_seen_models: set[str] = set()
+GEMINI_MODELS = [m for m in GEMINI_FALLBACK_MODELS if not (m in _seen_models or _seen_models.add(m))]
 
 
 def _get_gemini_key() -> str:
     return (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
 
 
-def _call_gemini(system_prompt: str, user_prompt: str, api_key: str) -> tuple[bool, str]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
+def _call_gemini(system_prompt: str, user_prompt: str, api_key: str) -> tuple[bool, str, str]:
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {
             "temperature": 0.45,
-            "maxOutputTokens": 700,
+            "maxOutputTokens": 900,
         },
     }
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=18.0) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-            cands = body.get("candidates") or []
-            if not cands:
-                return False, "No candidates returned"
-            parts = (cands[0].get("content") or {}).get("parts") or []
-            text = "".join(str(p.get("text") or "") for p in parts).strip()
-            if not text:
-                return False, "Empty response"
-            return True, text
-    except urllib.error.HTTPError as e:
-        return False, f"HTTP {e.code}"
-    except Exception as e:
-        return False, str(e)
+    last_err = "Unknown error"
+
+    for model_name in GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=18.0) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                cands = body.get("candidates") or []
+                if not cands:
+                    last_err = f"{model_name}: No candidates returned"
+                    continue
+                parts = (cands[0].get("content") or {}).get("parts") or []
+                text = "".join(str(p.get("text") or "") for p in parts).strip()
+                if not text:
+                    last_err = f"{model_name}: Empty response"
+                    continue
+                return True, text, model_name
+        except urllib.error.HTTPError as e:
+            last_err = f"{model_name}: HTTP {e.code}"
+            # Jika key salah/unauthorized (401/403), jangan buang waktu coba model lain
+            if e.code in (401, 403):
+                return False, last_err, model_name
+            continue
+        except Exception as e:
+            last_err = f"{model_name}: {e}"
+            continue
+
+    return False, last_err, GEMINI_MODELS[0]
 
 
 def _fmt_num(val, digits: int = 2) -> str:
@@ -838,10 +864,39 @@ def handle_ai_request(body: dict) -> dict:
             "Jelaskan alasan statistik di balik rekomendasi (M1, 1X, X2, 12, TO 2.5, BTTS Ya, dll.), titik amati taktis di lapangan, "
             "dan selalu sertakan catatan risiko secara jujur tanpa pernah menjanjikan hasil pasti."
         )
+        # Pilih konteks pertandingan paling relevan agar Gemini melihat tim/liga yang ditanyakan user
+        ql = question.lower()
+        active_list = [x for x in matches if x.get("status") in ("LIVE", "TODAY", "TOMORROW")]
+        relevant_ids: set[str] = set()
+        relevant_matches: list[dict] = []
+
+        def _add_rel(m_obj: dict):
+            mid = str(m_obj.get("id") or f"{(m_obj.get('home') or {}).get('name')}-{(m_obj.get('away') or {}).get('name')}")
+            if mid not in relevant_ids:
+                relevant_ids.add(mid)
+                relevant_matches.append(m_obj)
+
+        if active_list and ql:
+            for hit in _find_mentioned_matches(ql, active_list):
+                _add_rel(hit)
+            lg_needle, _ = _detect_league_filter(ql)
+            if lg_needle:
+                for m_obj in active_list:
+                    if lg_needle in str(m_obj.get("league") or "").lower() or lg_needle in str(m_obj.get("sport") or "").lower():
+                        _add_rel(m_obj)
+                        if len(relevant_matches) >= 25:
+                            break
+        # Tambah laga LIVE & top picks sampai maks 35 laga
+        for m_obj in sorted(active_list, key=lambda x: (1 if x.get("status") == "LIVE" else 0, _match_score(x)), reverse=True):
+            _add_rel(m_obj)
+            if len(relevant_matches) >= 35:
+                break
+
         ctx = {
             "action": action,
+            "totalActiveMatches": len(active_list),
             "focusedMatch": match,
-            "topActiveMatches": matches[:25],
+            "relevantMatches": relevant_matches,
             "recentConversation": history[-6:],
         }
         if action == "analyze" and match:
@@ -856,18 +911,28 @@ def handle_ai_request(body: dict) -> dict:
             )
         else:
             user_prompt = (
-                f"Pertanyaan pengguna: {question or 'Berikan ringkasan laga paling aman hari ini.'}\n\n"
+                f"Pertanyaan pengguna: {question or 'Berikan ringkasan laga paling aman hari ini.'}\n"
+                "Jawab PERTANYAAN PENGGUNA secara langsung dan spesifik sesuai `relevantMatches` / `focusedMatch` / `recentConversation`.\n\n"
                 "DATA JSON:\n" + json.dumps(ctx, ensure_ascii=False)
             )
 
-        ok, reply_or_err = _call_gemini(system_prompt, user_prompt, api_key)
+        ok, reply_or_err, used_model = _call_gemini(system_prompt, user_prompt, api_key)
         if ok:
             return {
                 "ok": True,
                 "mode": "gemini",
-                "engineLabel": f"Gemini AI ({GEMINI_MODEL})",
+                "engineLabel": f"Gemini AI ({used_model})",
                 "reply": reply_or_err,
             }
+        # Fallback jujur bila Gemini API error (misal quota habis / key invalid)
+        fallback_reply = _build_local_match_analysis(match) if (action == "analyze" and match) else _build_local_chat_reply(question, match, matches)
+        return {
+            "ok": True,
+            "mode": "local_engine",
+            "engineLabel": "Jack AI Engine (Fallback)",
+            "fallbackReason": reply_or_err,
+            "reply": fallback_reply + f"\n\n*(Catatan: Gemini AI sedang gagal dihubungi — {reply_or_err})*",
+        }
 
     # Built-in Jack AI Local Engine (selalu aktif meski belum ada GEMINI_API_KEY)
     if action == "analyze" and match:
@@ -893,12 +958,14 @@ class handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         has_key = bool(_get_gemini_key())
+        primary_model = GEMINI_MODELS[0]
         raw = json.dumps({
             "ok": True,
             "mode": "gemini" if has_key else "local_engine",
             "hasGeminiKey": has_key,
-            "model": GEMINI_MODEL if has_key else "jack-ai-local-v1",
-            "engineLabel": f"Gemini AI ({GEMINI_MODEL})" if has_key else "Jack AI Engine (Data Real-Time)",
+            "model": primary_model if has_key else "jack-ai-local-v1",
+            "modelsFallback": GEMINI_MODELS if has_key else [],
+            "engineLabel": f"Gemini AI ({primary_model})" if has_key else "Jack AI Engine (Data Real-Time)",
         }, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
