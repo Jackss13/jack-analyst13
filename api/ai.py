@@ -323,6 +323,76 @@ def _build_local_match_analysis(m: dict) -> str:
     return "\n".join(lines)
 
 
+_TEAM_ALIASES = {
+    "mu": ["man united", "manchester united", "man utd"],
+    "man utd": ["man united", "manchester united"],
+    "united": ["man united", "manchester united"],
+    "city": ["man city", "manchester city"],
+    "man city": ["man city", "manchester city"],
+    "barca": ["barcelona"],
+    "barça": ["barcelona"],
+    "madrid": ["real madrid"],
+    "atm": ["atletico", "atlético"],
+    "atletico": ["atletico", "atlético"],
+    "juve": ["juventus"],
+    "inter": ["inter milan", "internazionale", "inter"],
+    "milan": ["ac milan", "milan"],
+    "psg": ["paris", "psg"],
+    "spurs": ["tottenham"],
+    "gunners": ["arsenal"],
+    "the blues": ["chelsea"],
+    "pool": ["liverpool"],
+    "wolves": ["wolverhampton", "wolves"],
+    "newcastle": ["newcastle"],
+    "villa": ["aston villa"],
+    "nassr": ["al-nassr", "al nassr"],
+    "hilal": ["al-hilal", "al hilal"],
+    "ittihad": ["al-ittihad", "al ittihad"],
+    "ahli": ["al-ahli", "al ahli"],
+    "ahly": ["al ahly", "al-ahly"],
+    "lakers": ["lakers"],
+    "celtics": ["celtics"],
+    "warriors": ["warriors"],
+    "bucks": ["bucks"],
+    "nuggets": ["nuggets"],
+    "heat": ["heat"],
+    "bulls": ["bulls"],
+}
+
+_LEAGUE_PATTERNS = [
+    (r"\b(premier league|liga inggris|epl|inggris)\b", "premier league", "Premier League"),
+    (r"\b(championship|divisi 2 inggris|efl)\b", "championship", "EFL Championship"),
+    (r"\b(la liga|laliga 2|laliga2|divisi 2 spanyol)\b", "laliga 2", "LaLiga 2"),
+    (r"\b(la liga|laliga|liga spanyol|spanyol)\b", "la liga", "La Liga"),
+    (r"\b(serie a|liga italia|italia)\b", "serie a", "Serie A"),
+    (r"\b(bundesliga|liga jerman|jerman)\b", "bundesliga", "Bundesliga"),
+    (r"\b(ligue 1|liga prancis|prancis|perancis)\b", "ligue 1", "Ligue 1"),
+    (r"\b(liga portugal|portugal|primeira)\b", "portugal", "Liga Portugal"),
+    (r"\b(liga indonesia|liga 1|idn|persib|persija|persebaya|arema)\b", "indonesia", "Liga 1 Indonesia"),
+    (r"\b(a-league|australia|a league)\b", "a-league", "A-League Men"),
+    (r"\b(liga arab|saudi|arab saudi|spl)\b", "saudi", "Saudi Pro League"),
+    (r"\b(caf|mesir|afrika)\b", "caf", "CAF (Afrika & Mesir)"),
+    (r"\b(ucl|champions league|liga champions)\b", "champions league", "Champions League"),
+    (r"\b(uel|europa league|liga europa)\b", "europa league", "Europa League"),
+    (r"\b(nba|basket|basketball)\b", "nba", "NBA"),
+    (r"\b(nhl|hoki|hockey|ice hockey)\b", "nhl", "NHL"),
+    (r"\b(atp|tenis|tennis)\b", "atp", "ATP Tour"),
+]
+
+_GLOSSARY = [
+    (r"\b(xg|expected goals?)\b", "**xG (Expected Goals)** adalah perkiraan jumlah gol yang layak tercipta dari kualitas peluang sebuah tim. Di Jack Analyst, xG dihitung memakai model *Dixon-Coles* dari rata-rata gol/kebobolan klasemen asli, odds pasar, serta penyesuaian cedera/rotasi."),
+    (r"\bbtts\b", "**BTTS (Both Teams To Score)** berarti *kedua tim sama-sama mencetak minimal 1 gol*. **BTTS Ya** cocok saat kedua tim produktif & pertahanan kurang rapat; **BTTS Tidak** cocok saat salah satu tim dominan clean sheet atau laga diprediksi minim gol."),
+    (r"\b(1x|double chance)\b", "**1X** (*Double Chance Tuan Rumah*) menang jika **Tuan Rumah menang ATAU Seri**. Cocok saat tuan rumah lebih kuat tapi ada risiko imbang."),
+    (r"\bx2\b", "**X2** (*Double Chance Tamu*) menang jika **Tim Tamu menang ATAU Seri**. Cocok saat tim tamu solid atau tuan rumah melemah karena cedera/rotasi."),
+    (r"\b12\b", "**12** berarti *salah satu tim menang (tidak boleh seri)*. Cocok untuk laga terbuka atau saat peluang imbang kecil."),
+    (r"\b(m1|m2)\b", "**M1** = Tuan Rumah (Home) menang. **M2** = Tim Tamu (Away) menang."),
+    (r"\b(to\s*2[.,]5|over\s*2[.,]5|o\s*2[.,]5)\b", "**TO 2.5 / Over 2.5** berarti total gol pertandingan **minimal 3 gol** (contoh: 2-1, 3-0, 2-2)."),
+    (r"\b(tu\s*2[.,]5|under\s*2[.,]5|u\s*2[.,]5)\b", "**TU 2.5 / Under 2.5** berarti total gol pertandingan **maksimal 2 gol** (contoh: 0-0, 1-0, 1-1, 2-0)."),
+    (r"\b(dixon|poisson)\b", "**Model Dixon-Coles / Poisson** adalah rumus statistik sepak bola yang memprediksi probabilitas skor (0-0 sampai 6-6) berdasarkan kekuatan serangan & pertahanan masing-masing tim plus koreksi skor rendah."),
+    (r"\b(fair odds|vig|margin|value edge)\b", "**Fair Odds** adalah odds murni tanpa margin/komisi bandar (*vig*). Jika odds pasar **lebih tinggi** dari Fair Odds model, secara matematis itu disebut **Value Edge**."),
+]
+
+
 def _match_score(m: dict) -> float:
     pick = m.get("pick") or {}
     conf = float(pick.get("confidence") or 0)
@@ -332,81 +402,276 @@ def _match_score(m: dict) -> float:
     return conf * 0.55 + prob * 0.45 + bonus
 
 
-def _find_mentioned_match(question_low: str, matches: list[dict]) -> dict | None:
-    best = None
-    best_len = 0
+def _find_mentioned_matches(question_low: str, matches: list[dict]) -> list[dict]:
+    """Mencari semua pertandingan yang cocok dengan nama tim / kode / alias dalam pertanyaan."""
+    scored: list[tuple[int, dict]] = []
+    q_padded = f" {re.sub(r'[^a-z0-9 ]+', ' ', question_low)} "
+    skip_words = {"fc", "sc", "cf", "ac", "as", "al", "de", "la", "the", "city", "real", "club", "sporting", "athletic"}
+
+    # Ekspansi alias bila pengguna pakai singkatan/julukan
+    alias_targets: list[str] = []
+    for key, targets in _TEAM_ALIASES.items():
+        if re.search(rf"\b{re.escape(key)}\b", question_low):
+            alias_targets.extend(targets)
+
     for m in matches:
-        hn = str((m.get("home") or {}).get("name") or "").lower()
-        an = str((m.get("away") or {}).get("name") or "").lower()
+        home = m.get("home") or {}
+        away = m.get("away") or {}
+        hn = str(home.get("name") or "").lower()
+        an = str(away.get("name") or "").lower()
+        hc = str(home.get("code") or "").lower()
+        ac = str(away.get("code") or "").lower()
+        score = 0
+
         for nm in (hn, an):
-            if len(nm) >= 4 and nm in question_low and len(nm) > best_len:
-                best = m
-                best_len = len(nm)
-    return best
+            if not nm:
+                continue
+            if len(nm) >= 3 and nm in question_low:
+                score = max(score, 100 + len(nm))
+            for tgt in alias_targets:
+                if tgt in nm:
+                    score = max(score, 90 + len(tgt))
+            for tok in re.split(r"[^a-z0-9]+", nm):
+                if len(tok) >= 4 and tok not in skip_words and f" {tok} " in q_padded:
+                    score = max(score, 60 + len(tok))
+
+        # Cocokkan kode 3 huruf jika disebut persis sebagai kata utuh
+        for cd in (hc, ac):
+            if len(cd) >= 3 and re.search(rf"\b{re.escape(cd)}\b", question_low):
+                score = max(score, 40)
+
+        if score > 0:
+            scored.append((score, m))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    # Jika ada match spesifik yang sangat cocok, utamakan itu
+    if not scored:
+        return []
+    top_s = scored[0][0]
+    return [m for sc, m in scored if sc >= max(40, top_s - 35)][:5]
+
+
+def _detect_league_filter(ql: str) -> tuple[str | None, str | None]:
+    for pat, needle, label in _LEAGUE_PATTERNS:
+        if re.search(pat, ql):
+            return needle, label
+    return None, None
+
+
+def _answer_focused_match_question(ql: str, m: dict) -> str:
+    home = m.get("home") or {}
+    away = m.get("away") or {}
+    h_name = home.get("name") or "Home"
+    a_name = away.get("name") or "Away"
+    pick = m.get("pick") or {}
+    odds = m.get("odds") or {}
+    probs = m.get("probs") or {}
+    bd = m.get("breakdown") or {}
+    sd = m.get("summaryData") or {}
+    wk = m.get("weaknessMeta") or {}
+    ls = m.get("liveStats") or {}
+
+    # 1. Pertanyaan spesifik skor
+    if re.search(r"\b(skor|score|tebak skor|berapa skor|hasil)\b", ql):
+        if m.get("status") == "LIVE":
+            return f"Skor **LIVE** saat ini: **{h_name} {m.get('score') or '-'} {a_name}** ({m.get('clock') or 'LIVE'}). Rekomendasi model: **{pick.get('code') or ''} {pick.get('selection')}** @{_fmt_num(pick.get('odds'))}."
+        if m.get("status") == "FINISHED":
+            return f"Skor akhir resmi: **{h_name} {m.get('score') or '-'} {a_name}** ({m.get('clock') or 'FT'})."
+        rat = pick.get("scoreRationale") or ""
+        return (
+            f"**Proyeksi Skor — {h_name} vs {a_name}**\n"
+            f"• Skor paling realistis: **{pick.get('predictedScore') or '-'}** (xG {_fmt_num(home.get('xg'))} vs {_fmt_num(away.get('xg'))})\n"
+            f"• Arah utama: **{pick.get('code') or ''} {pick.get('selection')}** @{_fmt_num(pick.get('odds'))}"
+            + (f"\n• Dasar: {rat}" if rat else "")
+        )
+
+    # 2. Over / Under / BTTS / Gol
+    if re.search(r"\b(over|under|gol|btts|kedua tim|hujan gol|o2|u2|to\s*2|tu\s*2)\b", ql):
+        ou = bd.get("overUnder") or {}
+        btts = bd.get("btts") or {}
+        parts = [f"**Analisis Gol — {h_name} vs {a_name}**"]
+        if home.get("xg") is not None and away.get("xg") is not None:
+            parts.append(f"• Proyeksi xG: **{h_name} {_fmt_num(home.get('xg'))}** vs **{_fmt_num(away.get('xg'))} {a_name}** (total **{round(float(home['xg']) + float(away['xg']), 2)}**)")
+        if ou:
+            parts.append(f"• **{ou.get('verdict')} ({ou.get('pct')}%)** — {ou.get('reason') or ''}")
+        if btts:
+            parts.append(f"• **{btts.get('verdict')} ({btts.get('pct')}%)** — {btts.get('reason') or ''}")
+        if m.get("marketOverUnder") is not None:
+            over_o = m.get("marketOverOdds")
+            over_txt = f" (Over @{_fmt_num(over_o)})" if over_o else ""
+            parts.append(f"• Line Pasar O/U: **{m.get('marketOverUnder')}**{over_txt}")
+        if len(parts) == 1:
+            parts.append("Cabang olahraga ini tidak menggunakan analisis Over/Under 2.5 & BTTS standar sepak bola.")
+        return "\n".join(parts)
+
+    # 3. Cedera / Skorsing / Rotasi / Lineup / Media
+    if re.search(r"\b(cedera|absen|skors|akumulasi|rotasi|pelapis|lineup|susunan|pemain|berita|media|lemah)\b", ql):
+        parts = [f"**Kondisi Skuad — {h_name} vs {a_name}**"]
+        hp = int((wk.get("home") or {}).get("penaltyPct") or 0)
+        ap = int((wk.get("away") or {}).get("penaltyPct") or 0)
+        parts.append(f"• Dampak pelemahan otomatis: {h_name} **-{hp}%** | {a_name} **-{ap}%**")
+        inj_groups = sd.get("injuries") or []
+        if inj_groups:
+            for grp in inj_groups[:2]:
+                pls = [f"{p.get('name')} ({p.get('status') or p.get('category') or 'absen'})" for p in (grp.get("players") or [])[:5] if p.get("name")]
+                if pls:
+                    parts.append(f"• **{grp.get('team')}:** {', '.join(pls)}")
+        else:
+            parts.append("• Daftar nama cedera resmi ESPN belum tersedia / belum dibuka. Buka modal **Analisis** laga ini agar data `/api/summary` termuat penuh.")
+        lineups = sd.get("lineups") or {}
+        if lineups.get("home") or lineups.get("away"):
+            parts.append(f"• **Formasi/Lineup:** {h_name} `{(lineups.get('home') or {}).get('formation') or 'resmi'}` vs {a_name} `{(lineups.get('away') or {}).get('formation') or 'resmi'}`")
+        media = sd.get("media") or []
+        if media:
+            parts.append(f"• **Berita Media:** \"{media[0].get('title')}\" ({media[0].get('source') or 'Media'})")
+        return "\n".join(parts)
+
+    # 4. Kartu / Corner / Statistik Live
+    if re.search(r"\b(kartu|corner|sudut|statistik|kuning|merah|momentum)\b", ql):
+        hl, al = ls.get("home") or {}, ls.get("away") or {}
+        if m.get("status") != "LIVE":
+            return f"Laga **{h_name} vs {a_name}** belum berstatus LIVE ({m.get('clock') or 'terjadwal'}). Kartu kuning/merah & corner kick akan tampil otomatis saat kickoff."
+        return (
+            f"**Pantauan LIVE — {h_name} vs {a_name}** (Skor **{m.get('score') or '-'}**, {m.get('clock') or 'LIVE'})\n"
+            f"• **Kartu Kuning:** {h_name} {int(hl.get('yellow') or 0)} – {int(al.get('yellow') or 0)} {a_name}\n"
+            f"• **Kartu Merah:** {h_name} {int(hl.get('red') or 0)} – {int(al.get('red') or 0)} {a_name}\n"
+            f"• **Corner Kick:** {h_name} {hl.get('corners') if hl.get('corners') is not None else '-'} – {al.get('corners') if al.get('corners') is not None else '-'} {a_name}"
+        )
+
+    # 5. H2H
+    if re.search(r"\b(h2h|head to head|pertemuan|rekor temu|sebelumnya)\b", ql):
+        h2h_txt = _summarize_h2h(sd.get("h2h") or [])
+        if h2h_txt:
+            return f"**Head-to-Head Resmi — {h_name} vs {a_name}:** {h2h_txt}."
+        return f"Data Head-to-Head resmi untuk **{h_name} vs {a_name}** belum tersedia di memori chat ini — buka modal **Analisis** laga ini agar `/api/summary` memuat H2H terbaru."
+
+    # 6. Odds / Pasaran
+    if re.search(r"\b(odds|pasaran|ref|koefisien|harga)\b", ql):
+        lines = [f"**Odds Referensi — {h_name} vs {a_name}** ({m.get('marketProvider') or 'Fair Model'})"]
+        if m.get("hasDraw"):
+            lines.append(f"• {h_name} (1): **{_fmt_num(odds.get('home'))}** ({probs.get('home')}%) · Seri (X): **{_fmt_num(odds.get('draw'))}** ({probs.get('draw')}%) · {a_name} (2): **{_fmt_num(odds.get('away'))}** ({probs.get('away')}%)")
+        else:
+            lines.append(f"• {h_name} (1): **{_fmt_num(odds.get('home'))}** ({probs.get('home')}%) · {a_name} (2): **{_fmt_num(odds.get('away'))}** ({probs.get('away')}%)")
+        if m.get("marketOverUnder") is not None:
+            lines.append(f"• Line Pasar O/U: **{m.get('marketOverUnder')}** (Over @{_fmt_num(m.get('marketOverOdds'))} / Under @{_fmt_num(m.get('marketUnderOdds'))})")
+        lines.append(f"• Rekomendasi paling proporsional: **{pick.get('code') or ''} {pick.get('selection')}** @**{_fmt_num(pick.get('odds'))}**")
+        return "\n".join(lines)
+
+    # 7. Siapa yang menang / aman gak / saran singkat / kenapa
+    if re.search(r"\b(siapa|menang mana|unggulkan|favorit|aman gak|aman ga|layak|ambil apa|saran|pilih apa|m1|m2|1x|x2)\b", ql):
+        return (
+            f"**Jawaban Singkat — {h_name} vs {a_name}**\n"
+            f"• Peluang model: **{h_name} {probs.get('home')}%**"
+            + (f" · **Seri {probs.get('draw')}%**" if m.get("hasDraw") else "")
+            + f" · **{a_name} {probs.get('away')}%**\n"
+            f"• Saran paling aman: **{pick.get('code') or ''} {pick.get('selection')}** @**{_fmt_num(pick.get('odds'))}** (peluang **{pick.get('probPct')}%**, level **{pick.get('risk')}**, keyakinan **{pick.get('confidence')}%**)\n"
+            f"• Alasan: {pick.get('recReason') or 'Kombinasi peluang & odds paling seimbang dari model Dixon-Coles.'}\n"
+            f"• Skor proyeksi: **{pick.get('predictedScore') or '-'}** *(tetap ada risiko tak terduga seperti kartu/penalti).*"
+        )
+
+    # Default untuk laga terfokus: laporan lengkap pre-match / live
+    return _build_local_match_analysis(m)
 
 
 def _build_local_chat_reply(question: str, focused_match: dict | None, matches: list[dict]) -> str:
     q = (question or "").strip()
     ql = q.lower()
 
-    # Jika pengguna menanyakan tim spesifik yang ada di daftar laga
-    if not focused_match and matches:
-        mentioned = _find_mentioned_match(ql, matches)
-        if mentioned and any(k in ql for k in ("analisis", "gimana", "bagaimana", "prediksi", "menang", "kenapa", "saran", "odds", "skor", "vs", "kartu", "corner")):
-            return _build_local_match_analysis(mentioned)
+    # 0. Sapaan / perkenalan
+    if re.fullmatch(r"(halo|hai|hi|hey|hello|p|tes|test|ping|assalamualaikum|pagi|siang|sore|malam|apa kabar|siapa kamu|kamu siapa)[\s!?.]*", ql):
+        active_cnt = sum(1 for m in matches if m.get("status") in ("LIVE", "TODAY", "TOMORROW"))
+        live_cnt = sum(1 for m in matches if m.get("status") == "LIVE")
+        return (
+            f"Halo! Saya **Jack AI**, pengamat pertandingan berbasis data real-time.\n"
+            f"Saat ini tersedia **{active_cnt} laga aktif** (**{live_cnt} sedang LIVE**) dalam jadwal 7 hari ke depan.\n\n"
+            "Coba tanyakan langsung dengan bahasa bebas, misalnya:\n"
+            "• *\"Analisis Arsenal\"* atau *\"Skor Liverpool berapa?\"*\n"
+            "• *\"Saran Liga Inggris\"* / *\"Jadwal NBA besok\"* / *\"Laga Liga Arab\"*\n"
+            "• *\"Peluang Over 2.5\"* / *\"Under 2.5 paling aman\"* / *\"BTTS Ya\"*\n"
+            "• *\"Kombinasi 3 laga\"* atau *\"Cek tim cedera/rotasi\"*\n"
+            "• *\"Apa itu xG?\"* / *\"Arti 1X?\"*"
+        )
 
-    # Jika sedang fokus ke satu laga
+    # 1. Penjelasan istilah (glosarium)
+    if re.search(r"\b(apa itu|maksudnya|arti|pengertian|jelaskan|beda(?:nya)?)\b", ql):
+        for pat, desc in _GLOSSARY:
+            if re.search(pat, ql):
+                return desc
+
+    # 2. Jika sedang fokus ke satu laga (atau tidak menyebut tim lain secara eksplisit)
     if focused_match:
-        h_name = (focused_match.get("home") or {}).get("name") or "Home"
-        a_name = (focused_match.get("away") or {}).get("name") or "Away"
-        if any(k in ql for k in ("over", "under", "gol", "btts", "kedua tim")):
-            bd = focused_match.get("breakdown") or {}
-            ou = bd.get("overUnder") or {}
-            btts = bd.get("btts") or {}
-            parts = [f"**Analisis Gol — {h_name} vs {a_name}**"]
-            if ou:
-                parts.append(f"• **{ou.get('verdict')} ({ou.get('pct')}%)** — {ou.get('reason') or ''}")
-            if btts:
-                parts.append(f"• **{btts.get('verdict')} ({btts.get('pct')}%)** — {btts.get('reason') or ''}")
-            if len(parts) == 1:
-                parts.append("Cabang olahraga ini tidak menggunakan analisis Over/Under 2.5 & BTTS standar sepak bola.")
-            return "\n".join(parts)
-        if any(k in ql for k in ("kartu", "corner", "sudut", "statistik", "live", "skor")):
-            ls = focused_match.get("liveStats") or {}
-            hl, al = ls.get("home") or {}, ls.get("away") or {}
-            if focused_match.get("status") != "LIVE":
-                return f"Laga **{h_name} vs {a_name}** belum berstatus LIVE ({focused_match.get('clock') or 'terjadwal'}). Statistik kartu & corner live akan otomatis muncul begitu kickoff."
-            return (
-                f"**Pantauan LIVE — {h_name} vs {a_name}** (Skor **{focused_match.get('score') or '-'}**, {focused_match.get('clock') or 'LIVE'})\n"
-                f"• **Kartu Kuning:** {h_name} {int(hl.get('yellow') or 0)} – {int(al.get('yellow') or 0)} {a_name}\n"
-                f"• **Kartu Merah:** {h_name} {int(hl.get('red') or 0)} – {int(al.get('red') or 0)} {a_name}\n"
-                f"• **Corner Kick:** {h_name} {hl.get('corners') if hl.get('corners') is not None else '-'} – {al.get('corners') if al.get('corners') is not None else '-'} {a_name}"
-            )
-        return _build_local_match_analysis(focused_match)
+        return _answer_focused_match_question(ql, focused_match)
 
-    # Filter aktif (tanpa selesai)
     active = [m for m in matches if m.get("status") in ("LIVE", "TODAY", "TOMORROW")]
+
+    # 3. Cek apakah user menyebut nama tim / julukan tertentu di daftar laga
+    if active:
+        found = _find_mentioned_matches(ql, active)
+        if found:
+            if len(found) == 1:
+                return _answer_focused_match_question(ql, found[0])
+            # Jika cocok beberapa laga (misal 2 klub besar disebut atau jadwal tim sama)
+            lines = [f"**Ditemukan {len(found)} laga yang cocok dengan pertanyaanmu:**"]
+            for m in found[:4]:
+                p = m.get("pick") or {}
+                lines.append(
+                    f"• **{m.get('home', {}).get('name')} vs {m.get('away', {}).get('name')}** ({m.get('league')}, {m.get('clock')})\n"
+                    f"  → **{p.get('code') or ''} {p.get('selection')}** @{_fmt_num(p.get('odds'))} · Peluang {p.get('probPct')}% · Skor {p.get('predictedScore') or '-'}"
+                )
+            lines.append("\nPilih salah satu laga di dropdown **Fokus Analisis** di atas jika ingin dibahas lebih dalam.")
+            return "\n".join(lines)
+
     if not active:
         return (
             "Belum ada pertandingan aktif yang dimuat saat ini. "
             "Klik **Refresh Live** di bar atas atau tambahkan laga manual lewat **+ Input Laga**, lalu tanyakan lagi ke saya!"
         )
 
-    # Intent 1: Laga LIVE
-    if re.search(r"\b(live|sedang main|berlangsung|sekarang)\b", ql):
-        lives = [m for m in active if m.get("status") == "LIVE"]
+    # 4. Deteksi filter liga & filter waktu dari pertanyaan
+    league_needle, league_label = _detect_league_filter(ql)
+    pool = active
+    scope_bits = []
+    if league_needle:
+        filtered = [m for m in pool if league_needle in str(m.get("league") or "").lower() or league_needle in str(m.get("sport") or "").lower()]
+        if not filtered:
+            return (
+                f"Saat ini belum ada pertandingan **{league_label}** dalam jadwal 7 hari ke depan yang dimuat di feed real-time. "
+                "Coba cek liga lain atau tambahkan laga manual di **+ Input Laga**."
+            )
+        pool = filtered
+        scope_bits.append(league_label)
+
+    if re.search(r"\b(besok|tomorrow)\b", ql):
+        tmr = [m for m in pool if "besok" in str(m.get("timeLabel") or m.get("clock") or "").lower()]
+        if tmr:
+            pool = tmr
+            scope_bits.append("Besok")
+        else:
+            return f"Belum ada jadwal **{league_label or 'pertandingan'}** untuk **Besok** di data saat ini."
+    elif re.search(r"\b(hari ini|nanti malam|malam ini|today)\b", ql):
+        tdy = [m for m in pool if m.get("status") in ("LIVE", "TODAY")]
+        if tdy:
+            pool = tdy
+            scope_bits.append("Hari Ini")
+
+    scope_str = f" ({' • '.join(scope_bits)})" if scope_bits else ""
+
+    # 5. Intent: Laga LIVE / Corner / Kartu live
+    if re.search(r"\b(live|sedang main|berlangsung|sekarang|corner|kartu merah|kartu kuning)\b", ql):
+        lives = [m for m in pool if m.get("status") == "LIVE"]
         if not lives:
-            return "Saat ini belum ada pertandingan yang berstatus **LIVE**. Coba cek **jadwal 7 hari ke depan** atau tanyakan *\"laga paling aman hari ini\"*."
-        lines = [f"**Pantauan {len(lives)} Laga LIVE Saat Ini:**"]
+            return f"Saat ini belum ada pertandingan **LIVE**{scope_str}. Coba tanya jadwal **hari ini**, **besok**, atau **laga paling aman**."
+        lines = [f"**Pantauan {len(lives)} Laga LIVE{scope_str}:**"]
         for m in lives[:6]:
-            h = (m.get("home") or {}).get("name")
-            a = (m.get("away") or {}).get("name")
+            h, a = (m.get("home") or {}).get("name"), (m.get("away") or {}).get("name")
             p = m.get("pick") or {}
             ls = m.get("liveStats") or {}
             hl, al = ls.get("home") or {}, ls.get("away") or {}
             extra = []
             if hl.get("corners") is not None or al.get("corners") is not None:
                 extra.append(f"Corner {hl.get('corners') or 0}-{al.get('corners') or 0}")
+            if (hl.get("yellow") or 0) or (al.get("yellow") or 0):
+                extra.append(f"Kuning {hl.get('yellow') or 0}-{al.get('yellow') or 0}")
             if (hl.get("red") or 0) or (al.get("red") or 0):
                 extra.append(f"Merah {hl.get('red') or 0}-{al.get('red') or 0}")
             extra_txt = f" ({', '.join(extra)})" if extra else ""
@@ -415,45 +680,70 @@ def _build_local_chat_reply(question: str, focused_match: dict | None, matches: 
             )
         return "\n".join(lines)
 
-    # Intent 2: Over 2.5 / Gol Banyak
-    if re.search(r"\b(over|gol banyak|hujan gol|o2\.?5|to 2\.?5)\b", ql):
+    # 6. Intent: Under 2.5 / Gol sedikit / Laga ketat
+    if re.search(r"\b(under|tu\s*2|u\s*2\.?5|gol sedikit|minim gol|ketat|defensif)\b", ql):
+        u_list = [
+            m for m in pool
+            if m.get("sport") == "football" and (m.get("breakdown") or {}).get("overUnder", {}).get("pct")
+            and "under" in str((m.get("breakdown") or {}).get("overUnder", {}).get("verdict") or "").lower()
+        ]
+        u_list.sort(key=lambda m: float((m.get("breakdown") or {}).get("overUnder", {}).get("pct") or 0), reverse=True)
+        if not u_list:
+            # Fallback urutkan berdasarkan total xG terendah
+            fb = [m for m in pool if m.get("sport") == "football" and (m.get("home") or {}).get("xg") is not None]
+            fb.sort(key=lambda m: float(m["home"]["xg"]) + float(m["away"]["xg"]))
+            if not fb:
+                return f"Belum ada laga sepak bola dengan kecenderungan **Under 2.5**{scope_str}."
+            lines = [f"**5 Laga Sepak Bola Paling Ketat / Potensi Gol Rendah{scope_str}:**"]
+            for m in fb[:5]:
+                tot = float(m["home"]["xg"]) + float(m["away"]["xg"])
+                lines.append(f"• **{m['home']['name']} vs {m['away']['name']}** ({m.get('league')}) — total xG **{tot:.2f}** · Skor proyeksi **{(m.get('pick') or {}).get('predictedScore') or '-'}**")
+            return "\n".join(lines)
+        lines = [f"**Top Peluang Under 2.5{scope_str}:**"]
+        for m in u_list[:5]:
+            ou = (m.get("breakdown") or {}).get("overUnder") or {}
+            lines.append(f"• **{m['home']['name']} vs {m['away']['name']}** ({m.get('league')}) — **{ou.get('pct')}%** ({ou.get('verdict')}) · xG {_fmt_num(m['home'].get('xg'))} vs {_fmt_num(m['away'].get('xg'))}")
+        return "\n".join(lines)
+
+    # 7. Intent: Over 2.5 / Gol banyak
+    if re.search(r"\b(over|gol banyak|hujan gol|o\s*2\.?5|to\s*2\.?5)\b", ql):
         ou_list = [
-            m for m in active
+            m for m in pool
             if m.get("sport") == "football" and (m.get("breakdown") or {}).get("overUnder", {}).get("pct")
             and "over" in str((m.get("breakdown") or {}).get("overUnder", {}).get("verdict") or "").lower()
         ]
         ou_list.sort(key=lambda m: float((m.get("breakdown") or {}).get("overUnder", {}).get("pct") or 0), reverse=True)
         if not ou_list:
-            return "Dari daftar laga yang dimuat, belum ada laga sepak bola dengan kecenderungan **Over 2.5** yang cukup kuat. Cek kembali setelah refresh atau pilih laga spesifik."
-        lines = ["**Top Peluang Over 2.5 (Berdasarkan Model xG):**"]
+            return f"Belum ada laga sepak bola dengan kecenderungan **Over 2.5** yang cukup kuat{scope_str}."
+        lines = [f"**Top Peluang Over 2.5{scope_str}:**"]
         for m in ou_list[:5]:
-            h, a = (m.get("home") or {}).get("name"), (m.get("away") or {}).get("name")
             ou = (m.get("breakdown") or {}).get("overUnder") or {}
-            lines.append(f"• **{h} vs {a}** ({m.get('league')}) — **{ou.get('pct')}%** ({ou.get('verdict')}) · xG {_fmt_num((m.get('home') or {}).get('xg'))} vs {_fmt_num((m.get('away') or {}).get('xg'))}")
-        lines.append("\nTetap perhatikan susunan pemain utama & kondisi cuaca/jadwal padat sebelum mengambil keputusan.")
+            lines.append(f"• **{m['home']['name']} vs {m['away']['name']}** ({m.get('league')}) — **{ou.get('pct')}%** ({ou.get('verdict')}) · xG {_fmt_num(m['home'].get('xg'))} vs {_fmt_num(m['away'].get('xg'))}")
+        lines.append("\nTetap perhatikan lineup resmi & jadwal padat jelang kickoff.")
         return "\n".join(lines)
 
-    # Intent 3: BTTS
+    # 8. Intent: BTTS (Ya / Tidak)
     if re.search(r"\b(btts|kedua tim|balas gol)\b", ql):
+        want_no = bool(re.search(r"\b(tidak|no|nggak|gak)\b", ql))
+        target_word = "tidak" if want_no else "ya"
         btts_list = [
-            m for m in active
+            m for m in pool
             if m.get("sport") == "football" and (m.get("breakdown") or {}).get("btts", {}).get("pct")
-            and "ya" in str((m.get("breakdown") or {}).get("btts", {}).get("verdict") or "").lower()
+            and target_word in str((m.get("breakdown") or {}).get("btts", {}).get("verdict") or "").lower()
         ]
         btts_list.sort(key=lambda m: float((m.get("breakdown") or {}).get("btts", {}).get("pct") or 0), reverse=True)
         if not btts_list:
-            return "Belum ada kandidat **BTTS Ya** yang menonjol di daftar laga aktif saat ini."
-        lines = ["**Top Peluang BTTS (Kedua Tim Cetak Gol):**"]
+            return f"Belum ada kandidat **BTTS {'Tidak' if want_no else 'Ya'}** yang menonjol{scope_str}."
+        lines = [f"**Top Peluang BTTS {'Tidak' if want_no else 'Ya'}{scope_str}:**"]
         for m in btts_list[:5]:
-            h, a = (m.get("home") or {}).get("name"), (m.get("away") or {}).get("name")
             b = (m.get("breakdown") or {}).get("btts") or {}
-            lines.append(f"• **{h} vs {a}** ({m.get('league')}) — **{b.get('pct')}%** ({b.get('verdict')})")
+            lines.append(f"• **{m['home']['name']} vs {m['away']['name']}** ({m.get('league')}) — **{b.get('pct')}%** ({b.get('verdict')})")
         return "\n".join(lines)
 
-    # Intent 4: Cedera / Skorsing / Rotasi / Pelemahan Tim
+    # 9. Intent: Cedera / Skorsing / Rotasi / Pelemahan Tim
     if re.search(r"\b(cedera|absen|skors|akumulasi|rotasi|pelapis|lemah|krisis|lelah)\b", ql):
         wk_list = []
-        for m in active:
+        for m in pool:
             wm = m.get("weaknessMeta") or {}
             hp = int((wm.get("home") or {}).get("penaltyPct") or 0)
             ap = int((wm.get("away") or {}).get("penaltyPct") or 0)
@@ -461,10 +751,10 @@ def _build_local_chat_reply(question: str, focused_match: dict | None, matches: 
                 wk_list.append((max(hp, ap), hp, ap, m))
         wk_list.sort(key=lambda x: x[0], reverse=True)
         if not wk_list:
-            return "Belum ada sinyal **cedera/skorsing/rotasi** yang terdeteksi otomatis di laga aktif saat ini. Buka detail analisis sebuah laga untuk memicu pemindaian media & ESPN terbaru."
-        lines = ["**Tim dengan Sinyal Pelemahan Terbesar (Cedera / Skorsing / Rotasi):**"]
+            return f"Belum ada sinyal **cedera/skorsing/rotasi** yang terdeteksi otomatis{scope_str}. Buka modal **Analisis** laga spesifik untuk memicu scan berita media & ESPN terbaru."
+        lines = [f"**Tim dengan Sinyal Pelemahan Terbesar{scope_str}:**"]
         for _, hp, ap, m in wk_list[:6]:
-            h, a = (m.get("home") or {}).get("name"), (m.get("away") or {}).get("name")
+            h, a = m["home"]["name"], m["away"]["name"]
             tags = []
             if hp > 0:
                 tags.append(f"{h} **-{hp}%**")
@@ -474,33 +764,59 @@ def _build_local_chat_reply(question: str, focused_match: dict | None, matches: 
             lines.append(f"• **{h} vs {a}** ({m.get('league')}): {', '.join(tags)} → Arah: **{p.get('code') or ''} {p.get('selection')}** @{_fmt_num(p.get('odds'))}")
         return "\n".join(lines)
 
-    # Intent 5: Parlay / Kombinasi 3 laga
+    # 10. Intent: Parlay / Kombinasi
     if re.search(r"\b(parlay|kombinasi|akumulasi|paket|mix)\b", ql):
-        top3 = sorted(active, key=_match_score, reverse=True)[:3]
+        num_m = re.search(r"\b([2-5])\b", ql)
+        cnt = int(num_m.group(1)) if num_m else 3
+        top_n = sorted(pool, key=_match_score, reverse=True)[:cnt]
         comb = 1.0
-        lines = ["**Saran Kombinasi 3 Laga (Prioritas Keamanan & Odds Proporsional):**"]
-        for i, m in enumerate(top3, 1):
+        lines = [f"**Saran Kombinasi {len(top_n)} Laga{scope_str}:**"]
+        for i, m in enumerate(top_n, 1):
             p = m.get("pick") or {}
             o = float(p.get("odds") or 1.0)
             comb *= o
             lines.append(
-                f"{i}. **{m.get('home', {}).get('name')} vs {m.get('away', {}).get('name')}** ({m.get('league')}) — **{p.get('code') or ''} {p.get('selection')}** @**{_fmt_num(o)}** (Peluang {p.get('probPct')}%)"
+                f"{i}. **{m['home']['name']} vs {m['away']['name']}** ({m.get('league')}) — **{p.get('code') or ''} {p.get('selection')}** @**{_fmt_num(o)}** (Peluang {p.get('probPct')}%)"
             )
         lines.append(f"\nRasio kombinasi referensi: **{_fmt_num(comb)}x**")
-        lines.append("Catatan: Kombinasi menggandakan risiko secara eksponensial — tetap perlakukan ini sebagai bahan diskusi analitik, bukan jaminan.")
+        lines.append("Catatan: Kombinasi melipatgandakan risiko — tetap jadikan referensi analitik, bukan jaminan.")
         return "\n".join(lines)
 
-    # Default / Safest Picks today
-    top_safe = sorted(active, key=_match_score, reverse=True)[:5]
-    lines = ["**5 Laga Paling Menarik & Terukur Menurut Jack AI:**"]
-    for i, m in enumerate(top_safe, 1):
-        p = m.get("pick") or {}
-        lines.append(
-            f"{i}. **{m.get('home', {}).get('name')} vs {m.get('away', {}).get('name')}** ({m.get('league')}, {m.get('clock')})\n"
-            f"   → **{p.get('code') or ''} {p.get('selection')}** @**{_fmt_num(p.get('odds'))}** · Peluang **{p.get('probPct')}%** · Keyakinan **{p.get('confidence')}%**"
-        )
-    lines.append("\nKamu bisa tanya lebih spesifik misalnya: *\"over 2.5 terbaik\"*, *\"cek tim cedera/rotasi\"*, *\"kombinasi 3 laga\"*, atau pilih satu laga di dropdown untuk analisis mendalam.")
-    return "\n".join(lines)
+    # 11. Intent: Odds tinggi / Value
+    if re.search(r"\b(odds tinggi|odds besar|value|underdog|kejutan|gede)\b", ql):
+        val_list = sorted(
+            [m for m in pool if float((m.get("pick") or {}).get("odds") or 0) >= 1.65],
+            key=lambda m: (1 if (m.get("pick") or {}).get("risk") == "Value" else 0, float((m.get("pick") or {}).get("odds") or 0)),
+            reverse=True,
+        )[:5]
+        if not val_list:
+            return f"Belum ada pilihan dengan odds tinggi (>=1.65) yang cukup terukur{scope_str}."
+        lines = [f"**Pilihan Odds Lebih Tinggi / Value{scope_str}:**"]
+        for m in val_list:
+            p = m.get("pick") or {}
+            lines.append(f"• **{m['home']['name']} vs {m['away']['name']}** ({m.get('league')}) — **{p.get('code') or ''} {p.get('selection')}** @**{_fmt_num(p.get('odds'))}** (Peluang {p.get('probPct')}%, {p.get('risk')})")
+        return "\n".join(lines)
+
+    # 12. Intent: Rekomendasi aman / jadwal liga tertentu / daftar pertandingan
+    if league_needle or re.search(r"\b(aman|terbaik|top|saran|rekomendasi|jadwal|pertandingan|main|ada apa|siapa main|hari ini|besok|m1|m2|1x|x2|prediksi|skor)\b", ql):
+        top_safe = sorted(pool, key=_match_score, reverse=True)[:5]
+        title = f"**Top {len(top_safe)} Laga Paling Terukur{scope_str}:**"
+        lines = [title]
+        for i, m in enumerate(top_safe, 1):
+            p = m.get("pick") or {}
+            lines.append(
+                f"{i}. **{m['home']['name']} vs {m['away']['name']}** ({m.get('league')}, {m.get('clock')})\n"
+                f"   → **{p.get('code') or ''} {p.get('selection')}** @**{_fmt_num(p.get('odds'))}** · Skor **{p.get('predictedScore') or '-'}** · Peluang **{p.get('probPct')}%**"
+            )
+        return "\n".join(lines)
+
+    # 13. Jika pertanyaan di luar pola / tim tidak ada di jadwal — jawab JUJUR, jangan asal kasih 5 laga!
+    return (
+        f"Maaf, saya belum menemukan jawaban spesifik untuk pertanyaan: *\"{q[:120]}\"* di data **Jack AI Engine** (jadwal 7 hari ke depan).\n\n"
+        "• Jika kamu menanyakan **tim tertentu**, pastikan tim tersebut sedang ada di jadwal 7 hari ke depan (atau cek ejaan nama timnya).\n"
+        "• Untuk **percakapan bebas / pertanyaan umum** ala ChatGPT/Gemini, kamu bisa mengaktifkan **Gemini AI Live gratis** dengan mengisi `GEMINI_API_KEY` di pengaturan proyek Vercel lalu Redeploy.\n"
+        "• Atau coba tanya: *\"laga paling aman\"*, *\"saran Liga Inggris\"*, *\"over 2.5\"*, *\"under 2.5\"*, *\"BTTS\"*, *\"cek cedera/rotasi\"*, atau *\"kombinasi 3 laga\"*."
+    )
 
 
 def handle_ai_request(body: dict) -> dict:
@@ -595,7 +911,7 @@ class handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            body_raw = self.rfile.read(min(length, 250_000)) if length > 0 else b"{}"
+            body_raw = self.rfile.read(min(length, 600_000)) if length > 0 else b"{}"
             body = json.loads(body_raw.decode("utf-8"))
         except Exception:
             body = {}

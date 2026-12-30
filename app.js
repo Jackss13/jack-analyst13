@@ -2838,7 +2838,7 @@
   function populateAiMatchSelect() {
     const sel = document.getElementById('aiMatchSelect');
     if (!sel) return;
-    const list = state.matches.filter((m) => m.status !== 'FINISHED').slice(0, 60);
+    const list = state.matches.filter((m) => m.status !== 'FINISHED').slice(0, 220);
     sel.innerHTML = `<option value="">🌐 Semua Pertandingan Aktif (${list.length} laga)</option>` +
       list.map((m) => `<option value="${esc(m.id)}">${m.status === 'LIVE' ? '🔴 ' : ''}${esc(m.home.name)} vs ${esc(m.away.name)} (${esc(m.league)})</option>`).join('');
     if (state.aiFocusMatchId && list.some((m) => m.id === state.aiFocusMatchId)) {
@@ -2877,10 +2877,58 @@
     if (sendBtn) sendBtn.disabled = true;
 
     const focused = state.aiFocusMatchId ? state.matches.find((m) => m.id === state.aiFocusMatchId) : null;
+    // Kirim seluruh laga aktif secara ringkas agar tim/liga mana pun dalam 7 hari ke depan selalu ditemukan AI
+    const qLow = question.toLowerCase();
     const compactMatches = state.matches
       .filter((m) => m.status !== 'FINISHED')
-      .slice(0, 40)
-      .map(serializeMatchForAi);
+      .slice(0, 260)
+      .map((m) => {
+        const isHit = qLow.length >= 3 && (
+          String(m.home?.name || '').toLowerCase().includes(qLow) ||
+          String(m.away?.name || '').toLowerCase().includes(qLow) ||
+          qLow.includes(String(m.home?.name || '').toLowerCase()) ||
+          qLow.includes(String(m.away?.name || '').toLowerCase())
+        );
+        if (isHit) return serializeMatchForAi(m);
+        return {
+          id: m.id,
+          sport: m.sport,
+          league: m.league,
+          status: m.status,
+          clock: m.clock,
+          timeLabel: m.timeLabel,
+          score: m.score || null,
+          hasDraw: m.hasDraw,
+          marketOverUnder: m.marketOverUnder ?? null,
+          home: { name: m.home.name, code: m.home.code, rank: m.home.rank, record: m.home.record, xg: m.home.xg },
+          away: { name: m.away.name, code: m.away.code, rank: m.away.rank, record: m.away.record, xg: m.away.xg },
+          odds: m.odds,
+          probs: {
+            home: getImpliedPct(m, 'home'),
+            draw: m.hasDraw ? getImpliedPct(m, 'draw') : null,
+            away: getImpliedPct(m, 'away'),
+          },
+          pick: m.pick ? {
+            code: m.pick.code,
+            selection: m.pick.selection,
+            odds: m.pick.odds,
+            probPct: m.pick.probPct,
+            confidence: m.pick.confidence,
+            risk: m.pick.risk,
+            predictedScore: m.pick.predictedScore,
+            recReason: m.pick.recReason,
+          } : null,
+          breakdown: m.breakdown ? {
+            overUnder: m.breakdown.overUnder,
+            btts: m.breakdown.btts,
+          } : null,
+          weaknessMeta: m.weaknessMeta ? {
+            home: { penaltyPct: m.weaknessMeta.home?.penaltyPct || 0 },
+            away: { penaltyPct: m.weaknessMeta.away?.penaltyPct || 0 },
+          } : null,
+          liveStats: m.liveStats || null,
+        };
+      });
 
     try {
       const resp = await fetch('/api/ai', {
