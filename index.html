@@ -49,6 +49,7 @@
       <nav class="top-nav desktop-only" aria-label="Navigasi utama">
         <button class="top-nav-btn active" data-view="matches">Analisis Laga</button>
         <button class="top-nav-btn" data-view="toppicks">Top Pick</button>
+        <button class="top-nav-btn ai-nav-btn" data-view="ai">✨ Jack AI</button>
         <button class="top-nav-btn" data-view="slip">Slip Saran <span class="nav-count" id="navSlipCount">0</span></button>
         <button class="top-nav-btn" data-view="calculator">Kalkulator</button>
         <button class="top-nav-btn" data-view="history">Rekam Jejak</button>
@@ -178,8 +179,8 @@
             <p>Klasemen asli, odds real-time, deteksi cedera/skorsing/rotasi dari media, hingga rekomendasi kombinasi paling aman — siap kirim ke WhatsApp.</p>
             <div class="hero-kpi-strip" id="heroKpiStrip"></div>
             <div class="hero-actions">
-              <button class="btn btn-primary" data-view="toppicks">★ Top Pick Hari Ini</button>
-              <button class="btn btn-ghost" data-view="calculator">Kalkulator Poisson</button>
+              <button class="btn btn-primary" data-view="ai">✨ Tanya Jack AI</button>
+              <button class="btn btn-ghost" data-view="toppicks">★ Top Pick Hari Ini</button>
               <button class="btn btn-outline" data-view="slip">Buka Slip Saran</button>
             </div>
           </div>
@@ -540,6 +541,55 @@
           </div>
         </div>
       </section>
+
+      <!-- VIEW 7: ASISTEN JACK AI -->
+      <section class="view" id="view-ai">
+        <div class="view-header">
+          <div>
+            <span class="hero-kicker">ASISTEN ANALIS BERBASIS AI</span>
+            <h2 class="page-title">Jack AI Assistant</h2>
+            <p class="muted-text">Tanyakan analisis pertandingan, laga paling aman, kombinasi 3 tim, peluang Over 2.5/BTTS, atau sinyal cedera & rotasi — langsung membaca data real-time aplikasi.</p>
+          </div>
+          <div class="flex-row gap-8" style="flex-wrap:wrap">
+            <span class="ai-mode-badge" id="aiModeBadge">● Memeriksa engine AI...</span>
+            <button class="btn btn-outline btn-sm" id="btnClearAiChat">Reset Chat</button>
+          </div>
+        </div>
+
+        <details class="ai-setup-details mb-12">
+          <summary>⚙️ Cara upgrade ke <strong>Gemini AI Live</strong> (gratis via Google AI Studio)</summary>
+          <p class="muted-text small" style="margin:8px 0 0;line-height:1.5">
+            Saat ini Jack AI langsung aktif memakai <strong>Jack AI Engine</strong> berbasis data real-time tanpa perlu API key.
+            Untuk jawaban percakapan bebas tingkat LLM penuh, cukup tambahkan Environment Variable <code>GEMINI_API_KEY</code> di pengaturan proyek Vercel kamu (bisa dibuat gratis di Google AI Studio), lalu Redeploy — backend <code>/api/ai</code> otomatis beralih ke <strong>Gemini AI Live</strong>!
+          </p>
+        </details>
+
+        <div class="panel-card ai-shell">
+          <div class="ai-toolbar">
+            <label for="aiMatchSelect" class="ai-select-label">Fokus Analisis:</label>
+            <select id="aiMatchSelect" class="select-input ai-match-select">
+              <option value="">🌐 Semua Pertandingan Aktif (Umum)</option>
+            </select>
+          </div>
+
+          <div class="ai-chip-row" id="aiQuickChips">
+            <button type="button" class="ai-chip" data-ai-prompt="Laga paling aman hari ini apa saja?">🛡 Laga Paling Aman</button>
+            <button type="button" class="ai-chip" data-ai-prompt="Berikan rekomendasi kombinasi 3 laga yang seimbang">🎯 Kombinasi 3 Laga</button>
+            <button type="button" class="ai-chip" data-ai-prompt="Laga mana yang paling berpotensi Over 2.5?">⚽ Peluang Over 2.5</button>
+            <button type="button" class="ai-chip" data-ai-prompt="Laga mana yang berpotensi BTTS Ya?">🔥 Peluang BTTS</button>
+            <button type="button" class="ai-chip" data-ai-prompt="Cek tim yang kena cedera, skorsing, atau rotasi">⚠ Cek Cedera/Rotasi</button>
+            <button type="button" class="ai-chip" data-ai-prompt="Gimana pantauan laga LIVE sekarang?">🔴 Pantauan LIVE</button>
+          </div>
+
+          <div class="ai-chat-log" id="aiChatLog" aria-live="polite"></div>
+
+          <form class="ai-composer" id="aiChatForm">
+            <input type="text" id="aiChatInput" class="text-input" placeholder="Tulis pertanyaanmu ke Jack AI (misal: analisis Arsenal, atau laga aman hari ini)..." autocomplete="off" maxlength="600" />
+            <button type="submit" class="btn btn-primary" id="aiSendBtn">Kirim ✨</button>
+          </form>
+          <div class="ai-disclaimer">Catatan: Analisis AI berbasis statistik, model Dixon-Coles, dan data media real-time untuk referensi edukasi — tidak menjamin hasil pasti pertandingan.</div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -565,13 +615,17 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/></svg>
       <span>Top Pick</span>
     </button>
+    <button class="bottom-nav-btn ai-nav-btn" data-view="ai">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z"/></svg>
+      <span>Jack AI</span>
+    </button>
     <button class="bottom-nav-btn" data-view="slip">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/><path d="M9 12h6M9 16h4" stroke-linecap="round"/></svg>
       <span>Slip (<span id="mobileSlipCount">0</span>)</span>
     </button>
     <button class="bottom-nav-btn" data-view="calculator">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h2M14 10h2M8 14h2M14 14h2M8 18h8"/></svg>
-      <span>Kalkulator</span>
+      <span>Hitung</span>
     </button>
     <button class="bottom-nav-btn" data-view="history">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>

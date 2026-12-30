@@ -74,6 +74,17 @@
     sortBy: 'featured',
     searchQuery: '',
     renderLimit: 30,
+    aiMode: 'local_engine',
+    aiEngineLabel: 'Jack AI Engine (Data Real-Time)',
+    aiFocusMatchId: '',
+    aiBusy: false,
+    aiMessages: [
+      {
+        role: 'assistant',
+        engineLabel: 'Jack AI',
+        text: 'Halo! Saya **Jack AI**, asisten analisis pertandingan real-time kamu.\n\nTanyakan apa saja — misalnya **laga paling aman hari ini**, **kombinasi 3 laga**, **peluang Over 2.5 / BTTS**, **tim yang cedera atau rotasi**, atau pilih satu pertandingan di dropdown atas untuk analisis mendalam.',
+      },
+    ],
     deferredInstallPrompt: null,
   };
 
@@ -243,6 +254,11 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     if (viewName === 'toppicks') renderTopPicks();
+    if (viewName === 'ai') {
+      populateAiMatchSelect();
+      renderAiChat();
+      fetchAiStatus();
+    }
     // Hide floating bar when navigating to slip view (already handled by renderSlip)
     if (viewName === 'slip') {
       renderSlip();
@@ -878,6 +894,20 @@
         ` : ''}
       </div>
 
+      <div class="panel-card ai-detail-card mb-12">
+        <div class="flex-between" style="flex-wrap:wrap;gap:8px">
+          <div>
+            <strong style="color:#99f6e4;font-size:0.88rem">✨ Analisis Mendalam Jack AI</strong>
+            <div class="muted-text small">Briefing taktis, momentum live (kartu/corner), alasan rekomendasi & catatan risiko berbasis AI.</div>
+          </div>
+          <div class="flex-row gap-6">
+            <button type="button" class="btn btn-primary btn-sm" id="btnRunMatchAi">Buat Analisis AI</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnAskMatchAi">Tanya AI</button>
+          </div>
+        </div>
+        <div id="matchAiOutput"></div>
+      </div>
+
       <div class="panel-card" style="background:rgba(7,20,35,0.55)">
         <h4 class="card-title">Ringkasan Taktis</h4>
         <p style="margin:0;font-size:0.88rem;line-height:1.55;color:var(--text-secondary)">${esc(m.summary)}</p>
@@ -1197,6 +1227,24 @@
         loadLiveMatches(false, true);
         openMatchDetail(m.id);
         toast('Faktor pelemahan direset');
+      });
+    }
+
+    // AI Assistant actions
+    const btnRunMatchAi = document.getElementById('btnRunMatchAi');
+    if (btnRunMatchAi) {
+      btnRunMatchAi.addEventListener('click', () => requestMatchAiAnalysis(m));
+    }
+    const btnAskMatchAi = document.getElementById('btnAskMatchAi');
+    if (btnAskMatchAi) {
+      btnAskMatchAi.addEventListener('click', () => {
+        state.aiFocusMatchId = m.id;
+        document.getElementById('detailModal').classList.add('hidden');
+        switchView('ai');
+        const sel = document.getElementById('aiMatchSelect');
+        if (sel) sel.value = m.id;
+        const inp = document.getElementById('aiChatInput');
+        if (inp) inp.focus();
       });
     }
 
@@ -2588,6 +2636,245 @@
     document.getElementById('btnRefreshLive').addEventListener('click', () => {
       loadLiveMatches(true);
     });
+
+    // Jack AI Chat controls
+    const aiForm = document.getElementById('aiChatForm');
+    if (aiForm) {
+      aiForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const inp = document.getElementById('aiChatInput');
+        const q = (inp?.value || '').trim();
+        if (!q || state.aiBusy) return;
+        inp.value = '';
+        askAiChat(q);
+      });
+    }
+    const aiSel = document.getElementById('aiMatchSelect');
+    if (aiSel) {
+      aiSel.addEventListener('change', (e) => {
+        state.aiFocusMatchId = e.target.value;
+      });
+    }
+    const aiChips = document.getElementById('aiQuickChips');
+    if (aiChips) {
+      aiChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-ai-prompt]');
+        if (!chip || state.aiBusy) return;
+        askAiChat(chip.dataset.aiPrompt);
+      });
+    }
+    const btnClearAi = document.getElementById('btnClearAiChat');
+    if (btnClearAi) {
+      btnClearAi.addEventListener('click', () => {
+        state.aiMessages = [{
+          role: 'assistant',
+          engineLabel: state.aiEngineLabel || 'Jack AI',
+          text: 'Chat direset. Silakan tanyakan pertandingan atau rekomendasi baru ke **Jack AI**!',
+        }];
+        renderAiChat();
+      });
+    }
+    const aiLog = document.getElementById('aiChatLog');
+    if (aiLog) {
+      aiLog.addEventListener('click', (e) => {
+        const copyBtn = e.target.closest('[data-ai-copy]');
+        if (!copyBtn) return;
+        const idx = Number(copyBtn.dataset.aiCopy);
+        const msg = state.aiMessages[idx];
+        if (msg?.text) {
+          copyText(msg.text.replace(/\*\*/g, '*'), 'Jawaban Jack AI disalin untuk WhatsApp!');
+        }
+      });
+    }
+  }
+
+  // ================= JACK AI ASSISTANT =================
+  function serializeMatchForAi(m) {
+    if (!m) return null;
+    return {
+      id: m.id,
+      sport: m.sport,
+      league: m.league,
+      status: m.status,
+      clock: m.clock,
+      timeLabel: m.timeLabel,
+      score: m.score || null,
+      hasDraw: m.hasDraw,
+      home: { name: m.home.name, code: m.home.code, rank: m.home.rank, record: m.home.record, xg: m.home.xg },
+      away: { name: m.away.name, code: m.away.code, rank: m.away.rank, record: m.away.record, xg: m.away.xg },
+      odds: m.odds,
+      probs: {
+        home: getImpliedPct(m, 'home'),
+        draw: m.hasDraw ? getImpliedPct(m, 'draw') : null,
+        away: getImpliedPct(m, 'away'),
+      },
+      pick: m.pick ? {
+        code: m.pick.code,
+        selection: m.pick.selection,
+        odds: m.pick.odds,
+        probPct: m.pick.probPct,
+        confidence: m.pick.confidence,
+        risk: m.pick.risk,
+        predictedScore: m.pick.predictedScore,
+        recReason: m.pick.recReason,
+      } : null,
+      breakdown: m.breakdown ? {
+        overUnder: m.breakdown.overUnder,
+        btts: m.breakdown.btts,
+      } : null,
+      weaknessMeta: m.weaknessMeta || null,
+      liveStats: m.liveStats || null,
+    };
+  }
+
+  function formatAiMarkdown(rawText) {
+    const escaped = esc(rawText || '');
+    return escaped
+      .split(/\n{2,}/)
+      .map((block) => {
+        const formatted = block
+          .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+          .replace(/\n/g, '<br/>');
+        return `<p>${formatted}</p>`;
+      })
+      .join('');
+  }
+
+  async function fetchAiStatus() {
+    const badge = document.getElementById('aiModeBadge');
+    try {
+      const resp = await fetch('/api/ai', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const info = await resp.json();
+      state.aiMode = info.mode || 'local_engine';
+      state.aiEngineLabel = info.engineLabel || 'Jack AI Engine (Data Real-Time)';
+    } catch {
+      state.aiMode = 'local_engine';
+      state.aiEngineLabel = 'Jack AI Engine (Offline/Lokal)';
+    }
+    if (badge) {
+      badge.className = `ai-mode-badge ${state.aiMode === 'gemini' ? 'gemini' : ''}`;
+      badge.textContent = state.aiMode === 'gemini' ? `✨ ${state.aiEngineLabel}` : `● ${state.aiEngineLabel}`;
+    }
+  }
+
+  function populateAiMatchSelect() {
+    const sel = document.getElementById('aiMatchSelect');
+    if (!sel) return;
+    const list = state.matches.filter((m) => m.status !== 'FINISHED').slice(0, 60);
+    sel.innerHTML = `<option value="">🌐 Semua Pertandingan Aktif (${list.length} laga)</option>` +
+      list.map((m) => `<option value="${esc(m.id)}">${m.status === 'LIVE' ? '🔴 ' : ''}${esc(m.home.name)} vs ${esc(m.away.name)} (${esc(m.league)})</option>`).join('');
+    if (state.aiFocusMatchId && list.some((m) => m.id === state.aiFocusMatchId)) {
+      sel.value = state.aiFocusMatchId;
+    } else {
+      state.aiFocusMatchId = '';
+      sel.value = '';
+    }
+  }
+
+  function renderAiChat() {
+    const log = document.getElementById('aiChatLog');
+    if (!log) return;
+    log.innerHTML = state.aiMessages.map((msg, idx) => {
+      if (msg.role === 'user') {
+        return `<div class="ai-msg user"><div class="ai-msg-body">${formatAiMarkdown(msg.text)}</div></div>`;
+      }
+      return `
+        <div class="ai-msg assistant">
+          <div class="ai-msg-meta">
+            <span>✨ ${esc(msg.engineLabel || state.aiEngineLabel || 'Jack AI')}</span>
+            <button type="button" class="ai-msg-copy" data-ai-copy="${idx}">Salin WA</button>
+          </div>
+          <div class="ai-msg-body">${formatAiMarkdown(msg.text)}</div>
+        </div>
+      `;
+    }).join('') + (state.aiBusy ? `<div class="ai-msg assistant"><div class="ai-typing">✨ Jack AI sedang menganalisis data real-time...</div></div>` : '');
+    log.scrollTop = log.scrollHeight;
+  }
+
+  async function askAiChat(question) {
+    state.aiMessages.push({ role: 'user', text: question });
+    state.aiBusy = true;
+    renderAiChat();
+    const sendBtn = document.getElementById('aiSendBtn');
+    if (sendBtn) sendBtn.disabled = true;
+
+    const focused = state.aiFocusMatchId ? state.matches.find((m) => m.id === state.aiFocusMatchId) : null;
+    const compactMatches = state.matches
+      .filter((m) => m.status !== 'FINISHED')
+      .slice(0, 40)
+      .map(serializeMatchForAi);
+
+    try {
+      const resp = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'chat',
+          question,
+          match: focused ? serializeMatchForAi(focused) : null,
+          matches: compactMatches,
+          history: state.aiMessages.slice(-6).map((x) => ({ role: x.role, text: x.text })),
+        }),
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      state.aiMode = data.mode || state.aiMode;
+      state.aiEngineLabel = data.engineLabel || state.aiEngineLabel;
+      state.aiMessages.push({
+        role: 'assistant',
+        engineLabel: state.aiEngineLabel,
+        text: data.reply || 'Maaf, saya belum bisa menyusun jawaban saat ini.',
+      });
+    } catch {
+      state.aiMessages.push({
+        role: 'assistant',
+        engineLabel: 'Jack AI (Fallback)',
+        text: 'Koneksi ke endpoint `/api/ai` sedang gagal. Pastikan aplikasi dibuka lewat URL Vercel/server aktif dan coba lagi sebentar.',
+      });
+    } finally {
+      state.aiBusy = false;
+      if (sendBtn) sendBtn.disabled = false;
+      renderAiChat();
+    }
+  }
+
+  async function requestMatchAiAnalysis(m) {
+    const out = document.getElementById('matchAiOutput');
+    const btn = document.getElementById('btnRunMatchAi');
+    if (!out || !m) return;
+    if (btn) btn.disabled = true;
+    out.innerHTML = `<div class="ai-detail-output"><span class="ai-typing">✨ Jack AI sedang menyusun briefing taktis & risiko...</span></div>`;
+
+    try {
+      const resp = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'analyze',
+          match: serializeMatchForAi(m),
+        }),
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      const reply = data.reply || '';
+      out.innerHTML = `
+        <div class="ai-detail-output">
+          <div class="ai-msg-meta">
+            <span>✨ ${esc(data.engineLabel || 'Jack AI')}</span>
+            <button type="button" class="ai-msg-copy" id="btnCopyMatchAi">Salin WA</button>
+          </div>
+          <div class="ai-msg-body">${formatAiMarkdown(reply)}</div>
+        </div>
+      `;
+      const cp = document.getElementById('btnCopyMatchAi');
+      if (cp) cp.addEventListener('click', () => copyText(reply.replace(/\*\*/g, '*'), 'Analisis AI disalin untuk WhatsApp!'));
+    } catch {
+      out.innerHTML = `<div class="ai-detail-output muted-text">Gagal menghubungi <code>/api/ai</code>. Pastikan koneksi internet aktif lalu coba lagi.</div>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function updateLiveStatusUI(mode, htmlText) {
