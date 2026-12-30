@@ -63,6 +63,37 @@ def _fmt_num(val, digits: int = 2) -> str:
         return "-"
 
 
+def _summarize_form(form_list) -> tuple[str, int]:
+    if not isinstance(form_list, list) or not form_list:
+        return "", 0
+    clean = [str(x).upper() for x in form_list[-5:] if str(x).upper() in ("W", "D", "L")]
+    if not clean:
+        return "", 0
+    w = clean.count("W")
+    d = clean.count("D")
+    l = clean.count("L")
+    pts = w * 3 + d
+    id_map = {"W": "M", "D": "S", "L": "K"}
+    seq = "".join(id_map[x] for x in clean)
+    return f"{seq} ({w}M-{d}S-{l}K, {pts} poin)", pts
+
+
+def _summarize_h2h(h2h_list: list) -> str:
+    if not isinstance(h2h_list, list) or not h2h_list:
+        return ""
+    w = sum(1 for h in h2h_list if str(h.get("result") or "").upper() == "W")
+    d = sum(1 for h in h2h_list if str(h.get("result") or "").upper() in ("D", "T"))
+    l = sum(1 for h in h2h_list if str(h.get("result") or "").upper() == "L")
+    latest = h2h_list[0]
+    latest_txt = f"terakhir {latest.get('score') or '-'} ({latest.get('date') or ''})" if latest.get("score") else ""
+    parts = [f"{len(h2h_list)} pertemuan terakhir"]
+    if (w + d + l) > 0:
+        parts.append(f"rekor {w}M-{d}S-{l}K")
+    if latest_txt:
+        parts.append(latest_txt)
+    return ", ".join(parts)
+
+
 def _build_local_match_analysis(m: dict) -> str:
     home = m.get("home") or {}
     away = m.get("away") or {}
@@ -77,15 +108,17 @@ def _build_local_match_analysis(m: dict) -> str:
     bd = m.get("breakdown") or {}
     wk = m.get("weaknessMeta") or {}
     ls = m.get("liveStats") or {}
+    sd = m.get("summaryData") or {}
     sport = m.get("sport") or "football"
 
+    header_tag = "Briefing Live AI Scout" if status == "LIVE" else ("Review Hasil AI Scout" if status == "FINISHED" else "Laporan Pre-Match AI Scout")
     lines = [
-        f"**Ringkasan AI — {h_name} vs {a_name}** ({league})",
+        f"**{header_tag} — {h_name} vs {a_name}** ({league})",
     ]
 
     if status == "LIVE":
         lines.append(
-            f"• **Status Live:** Laga sedang berjalan ({m.get('clock') or 'LIVE'}) dengan skor sementara **{score or '-'}**."
+            f"• **Kondisi Live:** Berjalan ({m.get('clock') or 'LIVE'}) dengan skor sementara **{score or '-'}**."
         )
         h_ls = ls.get("home") or {}
         a_ls = ls.get("away") or {}
@@ -111,9 +144,35 @@ def _build_local_match_analysis(m: dict) -> str:
     elif status == "FINISHED":
         lines.append(f"• **Hasil Akhir:** Skor resmi **{score or '-'}** ({m.get('clock') or 'FT'}).")
     else:
-        lines.append(f"• **Jadwal:** {m.get('timeLabel') or m.get('clock') or 'Akan bertanding'}.")
+        lines.append(f"• **Jadwal Kickoff:** {m.get('timeLabel') or m.get('clock') or 'Akan bertanding'}.")
 
-    # Kekuatan & peluang
+    # 1. Klasemen & Tren Form Terkini
+    h_rank, a_rank = home.get("rank"), away.get("rank")
+    h_rec, a_rec = home.get("record") or "", away.get("record") or ""
+    h_form_txt, h_pts = _summarize_form(home.get("form"))
+    a_form_txt, a_pts = _summarize_form(away.get("form"))
+    if h_rank or a_rank or h_rec or a_rec:
+        bits = []
+        h_lbl = f"#{h_rank} " if h_rank else ""
+        a_lbl = f"#{a_rank} " if a_rank else ""
+        bits.append(f"{h_lbl}{h_name}{f' ({h_rec})' if h_rec else ''}")
+        bits.append(f"{a_lbl}{a_name}{f' ({a_rec})' if a_rec else ''}")
+        lines.append(f"• **Posisi & Rekor Musim:** {' vs '.join(bits)}.")
+    if h_form_txt or a_form_txt:
+        momentum = ""
+        if h_form_txt and a_form_txt:
+            diff_p = h_pts - a_pts
+            if diff_p >= 4:
+                momentum = f" Momentum jelas memihak **{h_name}**."
+            elif diff_p <= -4:
+                momentum = f" Momentum jelas memihak **{a_name}**."
+            else:
+                momentum = " Tren 5 laga terakhir relatif berimbang."
+        lines.append(
+            f"• **Tren Form Terakhir:** {h_name}: {h_form_txt or '-'} | {a_name}: {a_form_txt or '-'}.{momentum}"
+        )
+
+    # 2. Kekuatan, Peluang & Proyeksi xG
     p_h = probs.get("home")
     p_d = probs.get("draw")
     p_a = probs.get("away")
@@ -129,11 +188,47 @@ def _build_local_match_analysis(m: dict) -> str:
 
     if home.get("xg") is not None and away.get("xg") is not None:
         total_xg = round(float(home["xg"]) + float(away["xg"]), 2)
+        h_gf = home.get("goalsFor")
+        a_gf = away.get("goalsFor")
+        gf_note = f" (rata-rata cetak {_fmt_num(h_gf)} vs {_fmt_num(a_gf)}/laga)" if (h_gf is not None and a_gf is not None) else ""
         lines.append(
-            f"• **Proyeksi xG / Kekuatan Serang:** {h_name} **{_fmt_num(home['xg'])}** vs {a_name} **{_fmt_num(away['xg'])}** (total **{total_xg}**)."
+            f"• **Proyeksi xG / Produktivitas:** {h_name} **{_fmt_num(home['xg'])}** vs {a_name} **{_fmt_num(away['xg'])}** (total **{total_xg}**){gf_note}."
         )
 
-    # Pelemahan tim otomatis
+    # 3. Cross-Check Model vs ESPN Win Predictor & Line Pasar
+    pred = sd.get("predictor") or {}
+    if pred.get("homePct") is not None and p_h is not None:
+        eh = round(float(pred["homePct"]), 1)
+        ea = round(float(pred["awayPct"]), 1) if pred.get("awayPct") is not None else None
+        gap = eh - float(p_h)
+        if abs(gap) <= 6:
+            sync_txt = "sejalan (sinyal konfirmasi kuat)"
+        elif gap > 6:
+            sync_txt = f"ESPN lebih condong ke {h_name} (+{abs(gap):.1f}%)"
+        else:
+            sync_txt = f"model kita lebih percaya {h_name} (+{abs(gap):.1f}% vs ESPN)"
+        lines.append(
+            f"• **Validasi ESPN Predictor:** {h_name} **{eh}%**{f' vs {a_name} **{ea}%**' if ea is not None else ''} — {sync_txt}."
+        )
+
+    mkt = sd.get("market") or {}
+    mkt_ou = mkt.get("overUnder") if mkt.get("overUnder") is not None else m.get("marketOverUnder")
+    if mkt_ou is not None or mkt.get("details"):
+        prov = mkt.get("provider") or m.get("marketProvider") or "Konsensus Pasar"
+        mkt_bits = []
+        if mkt.get("details"):
+            mkt_bits.append(f"spread **{mkt.get('details')}**")
+        if mkt_ou is not None:
+            over_o = mkt.get("overOdds") if mkt.get("overOdds") is not None else m.get("marketOverOdds")
+            mkt_bits.append(f"O/U **{mkt_ou}**{f' (@{_fmt_num(over_o)})' if over_o else ''}")
+        lines.append(f"• **Pembacaan Pasar ({prov}):** {', '.join(mkt_bits)}.")
+
+    # 4. H2H Resmi
+    h2h_summary = _summarize_h2h(sd.get("h2h") or [])
+    if h2h_summary:
+        lines.append(f"• **Head-to-Head Resmi:** {h2h_summary}.")
+
+    # 5. Skuad, Cedera, Skorsing, Lineup & Intelijen Media
     h_pen = int((wk.get("home") or {}).get("penaltyPct") or 0)
     a_pen = int((wk.get("away") or {}).get("penaltyPct") or 0)
     if h_pen > 0 or a_pen > 0:
@@ -143,10 +238,36 @@ def _build_local_match_analysis(m: dict) -> str:
         if a_pen > 0:
             wk_parts.append(f"{a_name} (-{a_pen}%)")
         lines.append(
-            f"• **Faktor Pelemahan Terdeteksi:** {' & '.join(wk_parts)} karena cedera/skorsing/rotasi/krisis/kelelahan."
+            f"• **Pelemahan Skuad Otomatis:** {' & '.join(wk_parts)} karena cedera/skorsing/rotasi/krisis/jadwal padat."
         )
 
-    # Gol & BTTS
+    inj_groups = sd.get("injuries") or []
+    if inj_groups:
+        inj_bits = []
+        for grp in inj_groups[:2]:
+            pls = [str(p.get("name") or "").strip() for p in (grp.get("players") or [])[:3] if p.get("name")]
+            if pls:
+                inj_bits.append(f"{grp.get('team') or 'Tim'}: {', '.join(pls)}")
+        if inj_bits:
+            lines.append(f"• **Pemain Absen / Diragukan:** {' | '.join(inj_bits)}.")
+
+    lineups = sd.get("lineups") or {}
+    if lineups.get("home") or lineups.get("away"):
+        hf = (lineups.get("home") or {}).get("formation") or "resmi"
+        af = (lineups.get("away") or {}).get("formation") or "resmi"
+        lines.append(f"• **Status Starting XI:** Lineup sudah diumumkan ({h_name} `{hf}` vs {a_name} `{af}`).")
+    elif status in ("TODAY", "TOMORROW"):
+        lines.append("• **Status Starting XI:** Belum diumumkan resmi — cek ulang ±45–60 menit jelang kickoff untuk antisipasi rotasi.")
+
+    media_items = sd.get("media") or []
+    if media_items:
+        top_news = media_items[0]
+        sigs = ", ".join(top_news.get("signals") or [])
+        lines.append(
+            f"• **Pantauan Media ({top_news.get('source') or 'Berita'}):** \"{str(top_news.get('title') or '')[:95]}\"{f' [{sigs}]' if sigs else ''}."
+        )
+
+    # 6. Gol & BTTS
     ou = bd.get("overUnder")
     btts = bd.get("btts")
     if ou or btts:
@@ -157,29 +278,47 @@ def _build_local_match_analysis(m: dict) -> str:
             gol_bits.append(f"**{btts.get('verdict')}** ({btts.get('pct')}%)")
         lines.append(f"• **Arah Gol & BTTS:** {' · '.join(gol_bits)}.")
 
-    # Rekomendasi utama
+    # 7. Titik Pengamatan Taktis Pre-Match
+    watch = []
+    if sport == "football":
+        if home.get("xg") is not None and away.get("xg") is not None:
+            tot = float(home["xg"]) + float(away["xg"])
+            if tot >= 3.0:
+                watch.append("Tempo cenderung terbuka — peluang gol bisa datang di kedua babak")
+            elif tot <= 2.15:
+                watch.append("Berpotensi ketat & minim peluang bersih; gol pertama sangat menentukan")
+        if h_pen >= 10 or a_pen >= 10:
+            weak_tm = h_name if h_pen >= a_pen else a_name
+            watch.append(f"Perhatikan kedalaman skuad {weak_tm} terutama setelah menit ke-60")
+        if status == "LIVE" and (int((ls.get("home") or {}).get("red") or 0) or int((ls.get("away") or {}).get("red") or 0)):
+            watch.append("Efek kartu merah membuat tim unggul jumlah pemain dominan penguasaan & corner")
+    if watch:
+        lines.append(f"• **Titik Amati AI:** {'; '.join(watch)}.")
+
+    # 8. Rekomendasi Utama
     sel = pick.get("selection") or "-"
     code = pick.get("code") or ""
     p_odds = _fmt_num(pick.get("odds"))
     p_prob = pick.get("probPct") or "-"
     p_conf = pick.get("confidence") or "-"
     reason = pick.get("recReason") or ""
+    pred_sc = pick.get("predictedScore") or ""
     lines.append(
-        f"\n**Rekomendasi Utama:** {f'[{code}] ' if code else ''}**{sel}** @ **{p_odds}** (peluang **{p_prob}%**, keyakinan **{p_conf}%**)."
+        f"\n**Rekomendasi Utama:** {f'[{code}] ' if code else ''}**{sel}** @ **{p_odds}** (peluang **{p_prob}%**, keyakinan **{p_conf}%**{f', skor proyeksi **{pred_sc}**' if pred_sc else ''})."
     )
     if reason:
         lines.append(f"Alasan: {reason}")
 
-    # Catatan risiko jujur
+    # 9. Catatan Risiko Jujur
     risk = pick.get("risk") or "Pantau"
     if risk == "Berisiko":
-        risk_msg = "Margin tipis & variansi tinggi — cocok dipantau saja atau kecilkan ekspektasi."
+        risk_msg = "Margin tipis & variansi tinggi — cocok dipantau saja atau jangan dipaksakan."
     elif h_pen >= 12 or a_pen >= 12:
-        risk_msg = "Ada sinyal pelemahan skuad cukup besar; pantau lineup resmi jelang kickoff."
+        risk_msg = "Ada sinyal pelemahan skuad cukup besar; pastikan lineup resmi sudah sesuai sebelum mengacu penuh."
     elif status == "LIVE":
-        risk_msg = "Laga sedang berlangsung; kartu, penalti, dan pergantian pemain bisa mengubah momentum kapan saja."
+        risk_msg = "Laga sedang berlangsung; kartu, penalti, dan pergantian pemain bisa mengubah arah laga kapan saja."
     else:
-        risk_msg = "Olahraga tetap punya unsur kejutan (kartu merah dini, penalti, rotasi mendadak). Gunakan sebagai bahan analisis, bukan jaminan pasti."
+        risk_msg = "Olahraga selalu punya faktor tak terduga (kartu merah dini, penalti, rotasi mendadak). Gunakan sebagai bahan analisis, bukan jaminan pasti."
     lines.append(f"\n**Catatan Risiko:** {risk_msg}")
     return "\n".join(lines)
 
@@ -374,10 +513,13 @@ def handle_ai_request(body: dict) -> dict:
     api_key = _get_gemini_key()
     if api_key:
         system_prompt = (
-            "Kamu adalah Jack AI, analis olahraga profesional berbahasa Indonesia di aplikasi Jack Analyst. "
-            "Jawab ringkas, tajam, objektif, dan terstruktur dengan bullet point bila perlu. "
-            "GUNAKAN HANYA data real-time yang diberikan pada konteks JSON (jangan mengarang skor, cedera, atau odds yang tidak ada). "
-            "Jika menyebut rekomendasi pasar (seperti M1, 1X, X2, 12, TO 2.5, BTTS Ya), jelaskan alasan statistiknya "
+            "Kamu adalah Jack AI, pengamat & analis olahraga profesional kelas atas berbahasa Indonesia di aplikasi Jack Analyst. "
+            "Kamu handal mengamati laga sebelum kickoff (pre-match scout) maupun saat berlangsung (live). "
+            "Jawab ringkas, tajam, objektif, dan terstruktur dengan bullet point. "
+            "GUNAKAN HANYA data real-time yang diberikan pada konteks JSON (jangan mengarang skor, cedera, lineup, berita, atau odds yang tidak ada). "
+            "Periksa secara cermat: posisi klasemen & tren form 5 laga, proyeksi xG vs rata-rata gol, perbandingan model vs ESPN Predictor & odds pasar, "
+            "Head-to-Head, daftar cedera/skorsing/rotasi/krisis dari media, status starting XI, serta momentum kartu & corner bila LIVE. "
+            "Jelaskan alasan statistik di balik rekomendasi (M1, 1X, X2, 12, TO 2.5, BTTS Ya, dll.), titik amati taktis di lapangan, "
             "dan selalu sertakan catatan risiko secara jujur tanpa pernah menjanjikan hasil pasti."
         )
         ctx = {
@@ -388,9 +530,12 @@ def handle_ai_request(body: dict) -> dict:
         }
         if action == "analyze" and match:
             user_prompt = (
-                "Berikan briefing analis profesional untuk pertandingan pada `focusedMatch` mencakup: "
-                "ringkasan kekuatan/xG/momentum live (termasuk kartu & corner bila LIVE), alasan rekomendasi utama, "
-                "sudut gol (Over/Under & BTTS), dan risiko utama.\n\nDATA JSON:\n"
+                "Susun Laporan Pre-Match / Live AI Scout lengkap untuk `focusedMatch` mencakup:\n"
+                "1. Pengamatan Form, Klasemen & Proyeksi xG\n"
+                "2. Validasi ESPN Predictor, Line Pasar & Head-to-Head (bila tersedia)\n"
+                "3. Sinyal Skuad (cedera, skorsing, rotasi/pelapis, lineup, media) atau Momentum Live (kartu & corner)\n"
+                "4. Arah Gol (Over/Under & BTTS) & Titik Amati Taktis di lapangan\n"
+                "5. Rekomendasi Utama + Catatan Risiko Jujur\n\nDATA JSON:\n"
                 + json.dumps(ctx, ensure_ascii=False)
             )
         else:

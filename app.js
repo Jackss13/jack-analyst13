@@ -666,6 +666,7 @@
           </div>
 
           <p class="match-tactic-preview">${esc(m.summary.length > 155 ? m.summary.slice(0, 155) + '…' : m.summary)}</p>
+          ${buildQuickAiScoutLine(m)}
           ${(m.breakdown && (m.breakdown.overUnder || m.breakdown.btts)) ? `
             <div class="ou-btts-row">
               ${m.breakdown.overUnder ? `<span class="insight-pill ${esc(m.breakdown.overUnder.level)}">${esc(m.breakdown.overUnder.verdict)} (${m.breakdown.overUnder.pct}%)</span>` : ''}
@@ -897,12 +898,12 @@
       <div class="panel-card ai-detail-card mb-12">
         <div class="flex-between" style="flex-wrap:wrap;gap:8px">
           <div>
-            <strong style="color:#99f6e4;font-size:0.88rem">✨ Analisis Mendalam Jack AI</strong>
-            <div class="muted-text small">Briefing taktis, momentum live (kartu/corner), alasan rekomendasi & catatan risiko berbasis AI.</div>
+            <strong style="color:#99f6e4;font-size:0.88rem">✨ Pengamatan Jack AI ${m.status === 'LIVE' ? 'Live' : 'Pre-Match'} <span class="ai-auto-badge">AUTO</span></strong>
+            <div class="muted-text small">Otomatis mengamati form, klasemen, H2H, cedera/rotasi, lineup, media, ESPN Predictor &amp; pasar sebelum laga.</div>
           </div>
           <div class="flex-row gap-6">
-            <button type="button" class="btn btn-primary btn-sm" id="btnRunMatchAi">Buat Analisis AI</button>
-            <button type="button" class="btn btn-outline btn-sm" id="btnAskMatchAi">Tanya AI</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnRunMatchAi">↻ Segarkan AI</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnAskMatchAi">Tanya AI</button>
           </div>
         </div>
         <div id="matchAiOutput"></div>
@@ -1230,10 +1231,10 @@
       });
     }
 
-    // AI Assistant actions
+    // AI Assistant actions — jalankan pengamatan AI Pre-Match/Live secara otomatis saat modal dibuka
     const btnRunMatchAi = document.getElementById('btnRunMatchAi');
     if (btnRunMatchAi) {
-      btnRunMatchAi.addEventListener('click', () => requestMatchAiAnalysis(m));
+      btnRunMatchAi.addEventListener('click', () => requestMatchAiAnalysis(m, true));
     }
     const btnAskMatchAi = document.getElementById('btnAskMatchAi');
     if (btnAskMatchAi) {
@@ -1249,6 +1250,7 @@
     }
 
     document.getElementById('detailModal').classList.remove('hidden');
+    requestMatchAiAnalysis(m, false);
 
     // Muat data mendalam real-time dari /api/summary (H2H, Cedera, Predictor ESPN, Boxscore)
     if (m.eventId && m.leaguePath && typeof window.JackLive?.fetchMatchSummary === 'function') {
@@ -1259,6 +1261,7 @@
           slot.innerHTML = '';
           return;
         }
+        m._summaryData = sum;
         const parts = [];
         if (sum.predictor && (sum.predictor.homePct !== null || sum.predictor.awayPct !== null)) {
           parts.push(`
@@ -1460,6 +1463,10 @@
           `);
         }
         slot.innerHTML = parts.join('');
+        // Segarkan laporan Jack AI otomatis setelah H2H, cedera, lineup, media & ESPN Predictor selesai dimuat
+        if (document.getElementById('matchAiOutput')) {
+          requestMatchAiAnalysis(m, false);
+        }
         const autoBtn = document.getElementById('btnAutoApplyEspnWeakness');
         if (autoBtn && sum.weakness) {
           autoBtn.addEventListener('click', () => {
@@ -2689,8 +2696,53 @@
   }
 
   // ================= JACK AI ASSISTANT =================
+  function buildQuickAiScoutLine(m) {
+    if (!m || m.status === 'FINISHED') return '';
+    const notes = [];
+    if (m.status === 'LIVE') {
+      const hl = m.liveStats?.home || {};
+      const al = m.liveStats?.away || {};
+      if ((Number(hl.red) || 0) > 0) notes.push(`${m.home.code} kena kartu merah`);
+      else if ((Number(al.red) || 0) > 0) notes.push(`${m.away.code} kena kartu merah`);
+      if (m.sport === 'football' && hl.corners !== null && hl.corners !== undefined && al.corners !== null && al.corners !== undefined) {
+        const diffC = Number(hl.corners) - Number(al.corners);
+        if (diffC >= 2) notes.push(`${m.home.code} menekan (corner ${hl.corners}-${al.corners})`);
+        else if (diffC <= -2) notes.push(`${m.away.code} menekan (corner ${hl.corners}-${al.corners})`);
+      }
+    }
+    const hPen = Number(m.weaknessMeta?.home?.penaltyPct) || 0;
+    const aPen = Number(m.weaknessMeta?.away?.penaltyPct) || 0;
+    if (hPen >= 8) notes.push(`${m.home.code} melemah -${hPen}%`);
+    if (aPen >= 8) notes.push(`${m.away.code} melemah -${aPen}%`);
+
+    const hRank = Number(m.home.rank) || 0;
+    const aRank = Number(m.away.rank) || 0;
+    if (hRank > 0 && aRank > 0 && Math.abs(hRank - aRank) >= 6) {
+      notes.push(hRank < aRank ? `unggulan peringkat #${hRank} vs #${aRank}` : `tim tamu #${aRank} di atas #${hRank}`);
+    }
+
+    const hWins = Array.isArray(m.home.form) ? m.home.form.filter((x) => x === 'W').length : 0;
+    const aWins = Array.isArray(m.away.form) ? m.away.form.filter((x) => x === 'W').length : 0;
+    if (hWins - aWins >= 2 && m.home.form?.length >= 4) notes.push(`tren ${m.home.code} lebih panas (${hWins}/5 menang)`);
+    else if (aWins - hWins >= 2 && m.away.form?.length >= 4) notes.push(`tren ${m.away.code} lebih panas (${aWins}/5 menang)`);
+
+    if (!notes.length && m.home.xg !== undefined && m.away.xg !== undefined) {
+      const tot = Number(m.home.xg) + Number(m.away.xg);
+      if (m.sport === 'football') {
+        if (tot >= 3.0) notes.push(`proyeksi terbuka (total xG ${tot.toFixed(2)})`);
+        else if (tot <= 2.15) notes.push(`cenderung ketat (total xG ${tot.toFixed(2)})`);
+      }
+    }
+    if (!notes.length) {
+      notes.push(m.pick?.recReason ? m.pick.recReason.slice(0, 72) : `condong ke ${m.pick?.code || m.pick?.selection || 'pilihan utama'}`);
+    }
+    const text = notes.slice(0, 2).join(' · ');
+    return `<div class="ai-scout-line"><span class="ai-scout-tag">✨ AI SCOUT</span><span>${esc(text)}</span></div>`;
+  }
+
   function serializeMatchForAi(m) {
     if (!m) return null;
+    const sd = m._summaryData || null;
     return {
       id: m.id,
       sport: m.sport,
@@ -2700,8 +2752,23 @@
       timeLabel: m.timeLabel,
       score: m.score || null,
       hasDraw: m.hasDraw,
-      home: { name: m.home.name, code: m.home.code, rank: m.home.rank, record: m.home.record, xg: m.home.xg },
-      away: { name: m.away.name, code: m.away.code, rank: m.away.rank, record: m.away.record, xg: m.away.xg },
+      modelBasis: m.modelBasis || '',
+      hasMarketOdds: Boolean(m.hasMarketOdds),
+      marketProvider: m.marketProvider || '',
+      marketOverUnder: m.marketOverUnder ?? null,
+      marketOverOdds: m.marketOverOdds ?? null,
+      marketUnderOdds: m.marketUnderOdds ?? null,
+      marketDetails: m.marketDetails || '',
+      home: {
+        name: m.home.name, code: m.home.code, rank: m.home.rank, points: m.home.points,
+        gamesPlayed: m.home.gamesPlayed, record: m.home.record, form: m.home.form || [],
+        xg: m.home.xg, goalsFor: m.home.goalsFor, goalsAgainst: m.home.goalsAgainst,
+      },
+      away: {
+        name: m.away.name, code: m.away.code, rank: m.away.rank, points: m.away.points,
+        gamesPlayed: m.away.gamesPlayed, record: m.away.record, form: m.away.form || [],
+        xg: m.away.xg, goalsFor: m.away.goalsFor, goalsAgainst: m.away.goalsAgainst,
+      },
       odds: m.odds,
       probs: {
         home: getImpliedPct(m, 'home'),
@@ -2716,6 +2783,7 @@
         confidence: m.pick.confidence,
         risk: m.pick.risk,
         predictedScore: m.pick.predictedScore,
+        scoreRationale: m.pick.scoreRationale || '',
         recReason: m.pick.recReason,
       } : null,
       breakdown: m.breakdown ? {
@@ -2724,6 +2792,14 @@
       } : null,
       weaknessMeta: m.weaknessMeta || null,
       liveStats: m.liveStats || null,
+      summaryData: sd ? {
+        h2h: (sd.h2h || []).slice(0, 5),
+        predictor: sd.predictor || null,
+        market: sd.market || null,
+        injuries: (sd.injuries || []).slice(0, 2),
+        lineups: sd.lineups || null,
+        media: (sd.media || []).slice(0, 3).map((x) => ({ title: x.title, source: x.source, signals: x.signals, target: x.target })),
+      } : null,
     };
   }
 
@@ -2840,12 +2916,34 @@
     }
   }
 
-  async function requestMatchAiAnalysis(m) {
+  function renderMatchAiCardHtml(reply, engineLabel, hasDeepSummary) {
+    return `
+      <div class="ai-detail-output">
+        <div class="ai-msg-meta">
+          <span>✨ ${esc(engineLabel || 'Jack AI')}${hasDeepSummary ? ' · Data Lengkap ✓' : ' · Analisis Awal'}</span>
+          <button type="button" class="ai-msg-copy" id="btnCopyMatchAi">Salin WA</button>
+        </div>
+        <div class="ai-msg-body">${formatAiMarkdown(reply)}</div>
+      </div>
+    `;
+  }
+
+  async function requestMatchAiAnalysis(m, forceRefresh = false) {
     const out = document.getElementById('matchAiOutput');
     const btn = document.getElementById('btnRunMatchAi');
     if (!out || !m) return;
+
+    const hasDeep = Boolean(m._summaryData);
+    const cacheKey = `${m.status}|${m.score || ''}|${hasDeep ? 'deep' : 'base'}|${JSON.stringify(m.weaknessMeta || null)}|${JSON.stringify(m.liveStats || null)}`;
+    if (!forceRefresh && m._aiCache && m._aiCache.key === cacheKey) {
+      out.innerHTML = renderMatchAiCardHtml(m._aiCache.reply, m._aiCache.engineLabel, hasDeep);
+      const cpCached = document.getElementById('btnCopyMatchAi');
+      if (cpCached) cpCached.addEventListener('click', () => copyText(m._aiCache.reply.replace(/\*\*/g, '*'), 'Analisis AI disalin untuk WhatsApp!'));
+      return;
+    }
+
     if (btn) btn.disabled = true;
-    out.innerHTML = `<div class="ai-detail-output"><span class="ai-typing">✨ Jack AI sedang menyusun briefing taktis & risiko...</span></div>`;
+    out.innerHTML = `<div class="ai-detail-output"><span class="ai-typing">✨ Jack AI sedang mengamati data ${hasDeep ? 'lengkap (H2H, cedera, lineup, media & predictor)' : 'awal pertandingan'}...</span></div>`;
 
     try {
       const resp = await fetch('/api/ai', {
@@ -2859,19 +2957,19 @@
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const data = await resp.json();
       const reply = data.reply || '';
-      out.innerHTML = `
-        <div class="ai-detail-output">
-          <div class="ai-msg-meta">
-            <span>✨ ${esc(data.engineLabel || 'Jack AI')}</span>
-            <button type="button" class="ai-msg-copy" id="btnCopyMatchAi">Salin WA</button>
-          </div>
-          <div class="ai-msg-body">${formatAiMarkdown(reply)}</div>
-        </div>
-      `;
+      const engineLabel = data.engineLabel || 'Jack AI';
+      m._aiCache = { key: cacheKey, reply, engineLabel };
+      // Pastikan modal masih menampilkan laga yang sama
+      const liveOut = document.getElementById('matchAiOutput');
+      if (!liveOut) return;
+      liveOut.innerHTML = renderMatchAiCardHtml(reply, engineLabel, hasDeep);
       const cp = document.getElementById('btnCopyMatchAi');
       if (cp) cp.addEventListener('click', () => copyText(reply.replace(/\*\*/g, '*'), 'Analisis AI disalin untuk WhatsApp!'));
     } catch {
-      out.innerHTML = `<div class="ai-detail-output muted-text">Gagal menghubungi <code>/api/ai</code>. Pastikan koneksi internet aktif lalu coba lagi.</div>`;
+      const liveOut = document.getElementById('matchAiOutput');
+      if (liveOut) {
+        liveOut.innerHTML = `<div class="ai-detail-output muted-text">Gagal menghubungi <code>/api/ai</code>. Pastikan koneksi internet aktif lalu coba lagi.</div>`;
+      }
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -3093,6 +3191,7 @@
           const existing = state.weaknessOverrides[m.id];
           if (existing && existing.source === 'manual') return; // hormati editan manual user
           const sum = await window.JackLive.fetchMatchSummary(m);
+          if (sum) m._summaryData = sum;
           if (sum?.liveStats && m.status === 'LIVE') {
             const prevLs = JSON.stringify(m.liveStats || null);
             const nextLs = JSON.stringify(sum.liveStats);
